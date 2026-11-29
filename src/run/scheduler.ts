@@ -17,6 +17,14 @@ import { type Out, scrubbedEnv, sessionCost } from "./orchestrator.ts";
 
 /** A lane's tools: the orchestrator's, less Agent and Task (one agent per lane; it never starts another). */
 export const LANE_TOOLS = ["Bash", "Read", "Edit", "MultiEdit", "Write", "Glob", "Grep", "Skill", "TodoWrite", "NotebookEdit"];
+/** Refused outright: --allowedTools only pre-approves, so leaving Agent and Task out of it doesn't take them away. */
+export const LANE_DENIED_TOOLS = ["Agent", "Task"];
+/**
+ * Codex's subagent tools, off: `multi_agent` is on by default (spawn_agent and the rest), `multi_agent_v2` brings them
+ * back if a person's config.toml turns it on, and `enable_fanout` turns `multi_agent` back on
+ * (codex-rs/features/src/lib.rs, normalize_dependencies). `-c` wins over config.toml.
+ */
+export const CODEX_NO_SUBAGENTS = ["multi_agent", "multi_agent_v2", "enable_fanout"].flatMap((f) => ["-c", `features.${f}=false`]);
 /** How often to look again while only lanes another orchestrator started are open. */
 const POLL_MS = 5_000;
 const SIGNALS: NodeJS.Signals[] = ["SIGTERM", "SIGINT", "SIGHUP"];
@@ -55,6 +63,7 @@ export function laneCommand(
       "workspace-write",
       ...(o.network ? ["-c", "sandbox_workspace_write.network_access=true"] : []),
       "--skip-git-repo-check",
+      ...CODEX_NO_SUBAGENTS,
       "-C",
       o.cwd,
       ...(o.writable ?? []).flatMap((d) => ["--add-dir", d]),
@@ -70,6 +79,8 @@ export function laneCommand(
     "acceptEdits",
     "--allowedTools",
     LANE_TOOLS.join(","),
+    "--disallowedTools",
+    LANE_DENIED_TOOLS.join(","),
     "--output-format",
     "stream-json",
     "--verbose",

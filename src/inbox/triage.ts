@@ -25,6 +25,8 @@ import { type Item, listItems, listProposals } from "./store.ts";
 const ROLES = path.resolve(import.meta.dirname, "..", "..", "roles");
 /** What the triage session may use: reading, the shell (kitchen inbox, kitchen qa, git, gh to read). No edits, no agents. */
 export const TRIAGE_TOOLS = ["Bash", "Read", "Glob", "Grep", "Skill", "TodoWrite"];
+/** Refused outright: --allowedTools only pre-approves, and acceptEdits lets edits through without asking. */
+export const TRIAGE_DENIED_TOOLS = ["Agent", "Task", "Edit", "MultiEdit", "Write", "NotebookEdit"];
 
 const fence = (s: string) => {
   let f = "~~~~";
@@ -46,6 +48,8 @@ export function triageCommand(cfg: Config, prompt: string, o: { bin?: string } =
     "acceptEdits",
     "--allowedTools",
     TRIAGE_TOOLS.join(","),
+    "--disallowedTools",
+    TRIAGE_DENIED_TOOLS.join(","),
     "--output-format",
     "stream-json",
     "--verbose",
