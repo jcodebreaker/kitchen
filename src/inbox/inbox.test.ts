@@ -7,6 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, test } from "vitest";
+import { parseConfig } from "../config.ts";
 import type { Gh } from "../engine/staging.ts";
 import { findJob, updateJob } from "../engine/store.ts";
 import { withFileLock } from "../lock.ts";
@@ -17,6 +18,7 @@ import { commentOnMerge } from "./comment.ts";
 import { addFindings, qaFindings, reviewFindings, runFindings } from "./findings.ts";
 import { installSchedule, parseEvery, removeSchedule, scheduleId } from "./schedule.ts";
 import * as inbox from "./store.ts";
+import { TRIAGE_TOOLS, triageCommand } from "./triage.ts";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "kitchen-inbox-"));
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -371,4 +373,10 @@ test("the schedule: launchd's StartCalendarInterval or a systemd timer with Pers
   ]);
   assert.throws(() => parseEvery("7m"), /at least 15m/);
   assert.throws(() => parseEvery("25m"), /divisor/);
+});
+
+test("triage reads and runs commands, never edits or starts a subagent: refused, not just unapproved", () => {
+  const argv = triageCommand(parseConfig("{}\n"), "go", { bin: "/opt/claude" });
+  assert.ok(!TRIAGE_TOOLS.some((t) => ["Agent", "Task", "Edit", "Write"].includes(t)));
+  assert.deepEqual(argv[argv.indexOf("--disallowedTools") + 1].split(","), ["Agent", "Task", "Edit", "MultiEdit", "Write", "NotebookEdit"]);
 });
