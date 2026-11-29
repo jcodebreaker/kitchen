@@ -142,6 +142,7 @@ test("lane commands: claude -p with the lane's model and tools (no Agent), codex
   assert.deepEqual(argv.slice(0, 5), ["/opt/claude", "-p", "do it", "--model", "opus"]);
   assert.equal(argv[argv.indexOf("--allowedTools") + 1], LANE_TOOLS.join(","));
   assert.ok(!LANE_TOOLS.includes("Agent") && !LANE_TOOLS.includes("Task"));
+  assert.equal(argv[argv.indexOf("--disallowedTools") + 1], "Agent,Task", "a lane never starts a subagent: refused, not just unapproved");
   assert.deepEqual(argv.slice(-2), ["--max-budget-usd", "3.50"]);
   assert.ok(argv.includes("stream-json"));
   assert.ok(!argv.includes("/r/.worktrees/001-x"), "claude starts in the repo, where its hooks are");

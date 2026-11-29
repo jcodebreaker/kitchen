@@ -17,6 +17,8 @@ import { type Out, scrubbedEnv, sessionCost } from "./orchestrator.ts";
 
 /** A lane's tools: the orchestrator's, less Agent and Task (one agent per lane; it never starts another). */
 export const LANE_TOOLS = ["Bash", "Read", "Edit", "MultiEdit", "Write", "Glob", "Grep", "Skill", "TodoWrite", "NotebookEdit"];
+/** Refused outright: --allowedTools only pre-approves, so leaving Agent and Task out of it doesn't take them away. */
+export const LANE_DENIED_TOOLS = ["Agent", "Task"];
 /** How often to look again while only lanes another orchestrator started are open. */
 const POLL_MS = 5_000;
 const SIGNALS: NodeJS.Signals[] = ["SIGTERM", "SIGINT", "SIGHUP"];
@@ -70,6 +72,8 @@ export function laneCommand(
     "acceptEdits",
     "--allowedTools",
     LANE_TOOLS.join(","),
+    "--disallowedTools",
+    LANE_DENIED_TOOLS.join(","),
     "--output-format",
     "stream-json",
     "--verbose",
