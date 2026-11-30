@@ -16,7 +16,7 @@ import { type AppForCheck, type OnCheck, prepareOf, runChecks } from "../checks/
 import { type Config, checksFor, neverMerges, protectedTarget, targetOf } from "../config.ts";
 import { withFileLock } from "../lock.ts";
 import { composeProject, startApp, stopApp } from "../qa/app.ts";
-import { branchExists, git, gitOut, revParse, worktrees } from "./git.ts";
+import { branchExists, commitArgs, git, gitOut, revParse, worktrees } from "./git.ts";
 import type { Job } from "./machine.ts";
 import { kitchenDir, kitchenMoves } from "./store.ts";
 
@@ -45,8 +45,6 @@ export type MergeOutcome =
     }
   /** Not merged yet: these features must be driven on the trial merge first (its worktree is kept). */
   | { ok: false; why: string; back: false; drive: Drive };
-
-const IDENTITY = ["-c", "user.name=Kitchen", "-c", "user.email=kitchen@localhost"];
 
 export function assertNotProtected(cfg: Config, branch: string) {
   if (protectedTarget(cfg, branch)) throw new Error(`Kitchen never merges into ${branch}`);
@@ -130,7 +128,7 @@ export type CatchUp = { tip: string; merged: "already" | "clean" | "conflict" | 
 
 /**
  * Bring the target's tip into a job's worktree before a Build round, so a job that conflicted with its target (or
- * that the target moved under) is rebuilt on top of the target as it is now. A clean merge is committed (as Kitchen);
+ * that the target moved under) is rebuilt on top of the target as it is now. A clean merge is committed (by the person's git identity, ADR 0042);
  * a conflicting one is left in progress for the builder to resolve and commit. Null when there is no target branch.
  */
 export async function catchUpWithTarget(repo: string, cfg: Config, wt: string, job: Job): Promise<CatchUp | null> {
@@ -142,8 +140,9 @@ export async function catchUpWithTarget(repo: string, cfg: Config, wt: string, j
   const pending = await revParse(wt, "MERGE_HEAD");
   if (pending) return { tip: pending, merged: "conflict", conflicts: await unmerged() };
   if ((await git(wt, ["merge-base", "--is-ancestor", tip, "HEAD"], { allowFail: true })).code === 0) return { tip, merged: "already", conflicts: [] };
+  const as = await commitArgs(wt);
   const m = await kitchenMoves(repo, job.branch, () =>
-    git(wt, [...IDENTITY, "merge", "--no-ff", "--no-edit", "-m", `Merge ${target} into ${job.branch}`, tip], { allowFail: true }),
+    git(wt, [...as, "merge", "--no-ff", "--no-edit", "-m", `Merge ${target} into ${job.branch}`, tip], { allowFail: true }),
   );
   if (!m.code) return { tip, merged: "clean", conflicts: [] };
   const conflicts = await unmerged();
@@ -206,7 +205,7 @@ async function trialMerge(
   const wt = trialWorktree(repo, job.id);
   await dropTrial(repo, wt);
   await git(repo, ["worktree", "add", "-q", "--detach", wt, onto]);
-  const m = await git(wt, [...IDENTITY, "merge", "--no-ff", "--no-edit", "-m", `Merge ${job.branch}: ${job.title}`, head], { allowFail: true });
+  const m = await git(wt, [...(await commitArgs(wt)), "merge", "--no-ff", "--no-edit", "-m", `Merge ${job.branch}: ${job.title}`, head], { allowFail: true });
   if (m.code) {
     const conflicts = (await git(wt, ["diff", "--name-only", "--diff-filter=U"], { allowFail: true })).stdout.split("\n").filter(Boolean);
     await git(wt, ["merge", "--abort"], { allowFail: true });

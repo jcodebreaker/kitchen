@@ -154,8 +154,8 @@ test("QA's map update becomes a Kitchen commit on the job branch, in both tools'
   assert.match(q.f.line, /QA PASS \(1 criteria\) · map README\.md, search\.md committed \([0-9a-f]{7}\) → review/);
   const j = findJob(r, id);
   const head = g(r, "rev-parse", j.branch);
+  // ADR 0042: authored by the person's git identity; Kitchen knows its own commits by these SHAs, never the author.
   assert.deepEqual(j.mapCommits, [head]);
-  assert.equal(g(r, "log", "-1", "--format=%an", j.branch), "Kitchen");
   assert.equal(g(r, "show", `${j.branch}:${SK}/features/search.md`), feature().trim());
   assert.equal(g(r, "show", `${j.branch}:.agents/skills/verify-demo/features/search.md`), feature().trim(), "the Codex copy too");
   // Review passes: the merged result changes app.txt, which search's Code: covers, so Kitchen opens a regress lane.

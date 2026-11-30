@@ -11,7 +11,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { type Config, loadConfig, modelFor } from "../config.ts";
-import { git, gitOut, revParse } from "../engine/git.ts";
+import { commitArgs, git, gitOut, revParse } from "../engine/git.ts";
 import { readFeatureVerdict } from "../engine/lanes.ts";
 import type { Job } from "../engine/machine.ts";
 import { mergeToTarget, stagingTip } from "../engine/staging.ts";
@@ -21,7 +21,7 @@ import { appDown, appUp } from "../qa/app.ts";
 import { allFeaturesSection } from "./brief.ts";
 import { type Feature, isVerifyPath, readMapDir, removals, SKILL_ROOTS, sweepOrder } from "./map.ts";
 import { isRunId, runDir, runEvidence, runWorktree } from "./paths.ts";
-import { KITCHEN_IDENTITY, localSkillDir, mapIn, mapMode, mapOf, type NamedMap, seedCheckout, skillIn, skillNameOf } from "./where.ts";
+import { localSkillDir, mapIn, mapMode, mapOf, type NamedMap, seedCheckout, skillIn, skillNameOf } from "./where.ts";
 
 export type Out = (l: string) => void;
 const ROLES = path.resolve(import.meta.dirname, "..", "..", "roles");
@@ -313,7 +313,7 @@ async function finishMaintain(repo: string, r: RunInfo, out: Out): Promise<numbe
       fs.cpSync(path.join(wt, main, name), path.join(wt, mirror, name), { recursive: true });
       await git(wt, ["add", "-A", "--", `${mirror}/${name}`]);
       if ((await git(wt, ["diff", "--cached", "--name-only"])).stdout.trim())
-        await git(wt, [...KITCHEN_IDENTITY, "commit", "-q", "-m", `Mirror the verify skill for Codex (${r.id})`]);
+        await git(wt, [...(await commitArgs(wt)), "commit", "-q", "-m", `Mirror the verify skill for Codex (${r.id})`]);
     }
     const tip = await gitOut(repo, ["rev-parse", branch]);
     if (!cfg.staging.auto_merge) landed = `left on ${branch} (staging.auto_merge is off: a person merges it)`;

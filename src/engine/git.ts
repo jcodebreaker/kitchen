@@ -79,6 +79,21 @@ export async function revParse(dir: string, rev: string): Promise<string | null>
 
 export const branchExists = async (dir: string, name: string) => (await revParse(dir, `refs/heads/${name}`)) !== null;
 
+/** ADR 0042: who Kitchen's commits are by when git knows no one in that checkout, so a commit never fails. */
+export const KITCHEN_FALLBACK = ["-c", "user.name=Kitchen", "-c", "user.email=kitchen@localhost"];
+
+/**
+ * ADR 0042: the `-c` args Kitchen's own commits and merges in `dir` run with. They are the person's: whatever git
+ * there resolves (repo, global or system config, GIT_AUTHOR_*\/GIT_COMMITTER_*), never a guessed `user@host`
+ * (`user.useConfigOnly`), else Kitchen's fallback. Never signed: a signing prompt would hang Kitchen. Asked each
+ * time (two quick `git var`s), so an identity set while Kitchen runs is used.
+ */
+export async function commitArgs(dir: string): Promise<string[]> {
+  const known = async (v: string) => !(await git(dir, ["-c", "user.useConfigOnly=true", "var", v], { allowFail: true })).code;
+  const [author, committer] = await Promise.all([known("GIT_AUTHOR_IDENT"), known("GIT_COMMITTER_IDENT")]);
+  return [...(author && committer ? [] : KITCHEN_FALLBACK), "-c", "commit.gpgSign=false"];
+}
+
 /** The branch checked out in the main checkout ("" when detached). */
 export async function currentBranch(dir: string): Promise<string> {
   return (await git(dir, ["symbolic-ref", "--short", "-q", "HEAD"], { allowFail: true })).stdout.trim();

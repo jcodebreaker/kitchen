@@ -14,7 +14,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { parseDocument } from "yaml";
 import { type Config, configFile, parseConfig } from "../config.ts";
-import { git, gitOut } from "../engine/git.ts";
+import { commitArgs, git, gitOut } from "../engine/git.ts";
 import { kitchenDir, kitchenMoves, writeAtomic } from "../engine/store.ts";
 import { type Feature, type FeatureMap, featuresRel, parseFeature, readMap, readMapDir, SKILL_ROOTS, skillName } from "./map.ts";
 import { appName, skillFacts, writeSkillDir, writeVerifySkill } from "./skill.ts";
@@ -24,7 +24,6 @@ export type MapMode = "repo" | "local";
 /** What git says about `.claude/skills/<name>/` in the main checkout. */
 export type Place = "tracked" | "ignored" | "untracked" | "none";
 
-export const KITCHEN_IDENTITY = ["-c", "user.name=Kitchen", "-c", "user.email=kitchen@localhost", "-c", "commit.gpgSign=false"];
 const MAIN = SKILL_ROOTS[0];
 const EMPTY: NamedMap = { name: null, readme: null, features: [] };
 
@@ -269,7 +268,8 @@ export async function landMap(repo: string, cfg: Config, wt: string, src: string
     if (!(await git(wt, ["diff", "--cached", "--name-only"])).stdout.trim()) return { sha: null };
     // A job's branch (QA's map updates): recorded as Kitchen's move, so other jobs' lanes aren't blamed (ADR 0040).
     const branch = (await git(wt, ["symbolic-ref", "-q", "--short", "HEAD"], { allowFail: true })).stdout.trim();
-    await kitchenMoves(repo, branch, () => git(wt, [...KITCHEN_IDENTITY, "commit", "-q", "-m", message]));
+    const as = await commitArgs(wt);
+    await kitchenMoves(repo, branch, () => git(wt, [...as, "commit", "-q", "-m", message]));
     return { sha: await gitOut(wt, ["rev-parse", "HEAD"]) };
   } catch (e) {
     if (mode === "repo") await restore(wt, name);
