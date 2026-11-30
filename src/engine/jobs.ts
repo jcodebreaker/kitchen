@@ -627,8 +627,9 @@ async function otherTips(repo: string, job: Job): Promise<Record<string, string>
 }
 
 /**
- * ADR 0030 §2: another job's branch moved while this lane ran, and no lane of that job worked meanwhile (its own
- * Build commits, and Kitchen's catch-up at that Build's start, are the only legitimate moves): this lane moved it.
+ * ADR 0030 §2, ADR 0040: another job's branch moved while this lane ran, and no one else moved it: not Kitchen (that
+ * job's `kitchenMove`, recorded as Kitchen moves it), not a Build of that job working meanwhile (a builder commits
+ * there). Then this lane moved it. Read under that job's lock, so a Kitchen move in flight lands and is recorded first.
  */
 async function movedOthers(repo: string, job: Job): Promise<string | null> {
   const r = job.running;
@@ -636,12 +637,23 @@ async function movedOthers(repo: string, job: Job): Promise<string | null> {
   const since = Date.parse(r.at);
   const jobs = listJobs(repo);
   for (const [b, was] of Object.entries(r.tips)) {
-    const now = await revParse(repo, `refs/heads/${b}`);
-    if (now === was) continue;
+    if ((await revParse(repo, `refs/heads/${b}`)) === was) continue;
     const other = jobs.find((j) => j.branch === b);
-    const worked = other?.agentRuns.some((a) => a.stage === "build" && (!a.end || Date.parse(a.end) >= since));
-    if (!worked)
-      return `${b}, job ${other?.id ?? "?"}'s branch, moved while this lane ran (${was.slice(0, 7)} → ${now?.slice(0, 7) ?? "gone"}): a lane never touches another job's branch`;
+    let now: string | null = null;
+    let fine = false;
+    const look = async (j?: Job) => {
+      now = await revParse(repo, `refs/heads/${b}`);
+      const km = j?.kitchenMove;
+      fine =
+        now === was ||
+        (!!km && km.tip === now && Date.parse(km.at) >= since) ||
+        !!j?.agentRuns.some((a) => a.stage === "build" && (!a.end || Date.parse(a.end) >= since));
+      return undefined;
+    };
+    if (other) await updateJob(repo, other.id, look);
+    else await look();
+    if (!fine)
+      return `${b}, job ${other?.id ?? "?"}'s branch, moved while this lane ran (${was.slice(0, 7)} → ${(now as string | null)?.slice(0, 7) ?? "gone"}): a lane never touches another job's branch`;
   }
   return null;
 }

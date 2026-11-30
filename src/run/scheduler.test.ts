@@ -11,12 +11,13 @@ import { finishing } from "../dashboard/data.ts";
 import * as control from "../engine/control.ts";
 import { git, gitArgv, worktreeEnv } from "../engine/git.ts";
 import { beat, finish, laneBusy, next, readHeartbeat, start, worktreeConfigOf, worktreeTampered } from "../engine/jobs.ts";
-import { intakeFile, laneWords } from "../engine/lanes.ts";
+import { intakeFile, laneWords, qaDir } from "../engine/lanes.ts";
 import type { Job } from "../engine/machine.ts";
-import { ensureStaging } from "../engine/staging.ts";
+import { catchUpWithTarget, ensureStaging } from "../engine/staging.ts";
 import { findJob, jobDirOf, listJobs, roundDir, updateJob } from "../engine/store.ts";
 import { readLedger } from "../ledger/append.ts";
 import { tryFileLock } from "../lock.ts";
+import { landMap } from "../verify/where.ts";
 import { scrubbedEnv } from "./orchestrator.ts";
 import { apiErrorOf, apiLost, codexUsage, commitRoots, LANE_TOOLS, laneCommand, stamp, workLine } from "./scheduler.ts";
 
@@ -345,6 +346,64 @@ test("a lane that moves another job's branch, or rewires its worktree's git dir,
   fs.writeFileSync(path.join(gd, "commondir"), "../..\n");
   // Kitchen's git there names the worktree's git dir only: no GIT_COMMON_DIR for the person's hooks to inherit.
   assert.deepEqual(worktreeEnv(b1.cwd), { GIT_DIR: gd, GIT_WORK_TREE: b1.cwd });
+});
+
+test("ADR 0040: Kitchen's own moves of another job's branch don't refuse a lane; a stray move still does", async () => {
+  const r = await repo(["one change", "two change"]);
+  const cfg = loadConfig(r);
+  const [one, two] = listJobs(r).map((j) => j.id);
+  for (const id of [one, two]) {
+    assert.ok("key" in (await start(r, id, "intake")));
+    fs.writeFileSync(intakeFile(jobDirOf(r, id)), INTAKE(id));
+    await finish(r, id);
+  }
+  // Two builds (and stops ignoring .claude/, so QA's map updates are committed on its branch) and goes to QA.
+  const b2 = await start(r, two, "build");
+  assert.ok("cwd" in b2);
+  fs.writeFileSync(path.join(b2.cwd, "f2.txt"), "2\n");
+  fs.writeFileSync(path.join(b2.cwd, ".gitignore"), ".kitchen/\n.worktrees/\n");
+  g(b2.cwd, "add", "-A");
+  g(b2.cwd, "commit", "-qm", "two");
+  await finish(r, two);
+  const moved = /moved while this lane ran/;
+  // One's Build is open; staging moves and Kitchen catches two's branch up (a Build start's catch-up).
+  const b1 = await start(r, one, "build");
+  assert.ok("cwd" in b1);
+  const st = cfg.staging.branch;
+  g(r, "update-ref", `refs/heads/${st}`, g(r, "commit-tree", `${st}^{tree}`, "-p", st, "-m", "another job merged"));
+  const caught = await catchUpWithTarget(r, cfg, b2.cwd, findJob(r, two));
+  assert.equal(caught?.merged, "clean");
+  assert.equal(findJob(r, two).kitchenMove?.tip, g(r, "rev-parse", findJob(r, two).branch));
+  fs.writeFileSync(path.join(b1.cwd, "f1.txt"), "1\n");
+  g(b1.cwd, "add", "-A");
+  g(b1.cwd, "commit", "-qm", "one");
+  const f1 = await finish(r, one);
+  assert.ok("line" in f1 && !moved.test(f1.line), JSON.stringify(f1));
+  assert.equal(findJob(r, one).stage, "qa");
+  // One's QA is open; two's QA passed and Kitchen commits its map updates on two's branch.
+  assert.ok("key" in (await start(r, one, "qa")));
+  const src = path.join(root, `map-${two}`);
+  fs.mkdirSync(src, { recursive: true });
+  fs.writeFileSync(path.join(src, "two.md"), "# two\n");
+  const landed = await landMap(r, cfg, b2.cwd, src, ["two.md"], "Map updates from QA");
+  assert.ok(landed.sha, JSON.stringify(landed));
+  assert.equal(findJob(r, two).kitchenMove?.tip, landed.sha);
+  const qd = qaDir(jobDirOf(r, one), findJob(r, one).round);
+  fs.writeFileSync(path.join(qd, "c1.txt"), "ok\n");
+  fs.writeFileSync(
+    path.join(qd, "verdict.json"),
+    JSON.stringify({ verdict: "PASS", criteria: [{ id: "C1", result: "PASS", evidence: ["c1.txt"], note: "ok" }] }),
+  );
+  const f2 = await finish(r, one);
+  assert.ok("line" in f2 && !moved.test(f2.line), JSON.stringify(f2));
+  assert.equal(findJob(r, one).stage, "review");
+  // One's Review is open; two's branch moves with no lane of two open and no move of Kitchen's: refused.
+  assert.ok("key" in (await start(r, one, "review")));
+  const br2 = findJob(r, two).branch;
+  g(r, "update-ref", `refs/heads/${br2}`, g(r, "commit-tree", `${br2}^{tree}`, "-p", br2, "-m", "stray"));
+  fs.writeFileSync(path.join(roundDir(jobDirOf(r, one), findJob(r, one).round), "review.json"), JSON.stringify({ summary: "ok", findings: [] }));
+  const f3 = await finish(r, one);
+  assert.ok("line" in f3 && /kitchen\/\S+, job \S+'s branch, moved while this lane ran/.test(f3.line), JSON.stringify(f3));
 });
 
 test("a repo hook run by Kitchen's git in a worktree reaches another repo with its own git -C (husky style)", async () => {

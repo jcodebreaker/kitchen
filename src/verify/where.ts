@@ -15,7 +15,7 @@ import path from "node:path";
 import { parseDocument } from "yaml";
 import { type Config, configFile, parseConfig } from "../config.ts";
 import { git, gitOut } from "../engine/git.ts";
-import { kitchenDir, writeAtomic } from "../engine/store.ts";
+import { kitchenDir, kitchenMoves, writeAtomic } from "../engine/store.ts";
 import { type Feature, type FeatureMap, featuresRel, parseFeature, readMap, readMapDir, SKILL_ROOTS, skillName } from "./map.ts";
 import { appName, skillFacts, writeSkillDir, writeVerifySkill } from "./skill.ts";
 
@@ -267,7 +267,9 @@ export async function landMap(repo: string, cfg: Config, wt: string, src: string
     }
     await git(wt, ["add", "-A", "--", ...SKILL_ROOTS.map((r) => `${r}/${name}`)]);
     if (!(await git(wt, ["diff", "--cached", "--name-only"])).stdout.trim()) return { sha: null };
-    await git(wt, [...KITCHEN_IDENTITY, "commit", "-q", "-m", message]);
+    // A job's branch (QA's map updates): recorded as Kitchen's move, so other jobs' lanes aren't blamed (ADR 0040).
+    const branch = (await git(wt, ["symbolic-ref", "-q", "--short", "HEAD"], { allowFail: true })).stdout.trim();
+    await kitchenMoves(repo, branch, () => git(wt, [...KITCHEN_IDENTITY, "commit", "-q", "-m", message]));
     return { sha: await gitOut(wt, ["rev-parse", "HEAD"]) };
   } catch (e) {
     if (mode === "repo") await restore(wt, name);

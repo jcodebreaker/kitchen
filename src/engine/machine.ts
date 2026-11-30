@@ -166,6 +166,11 @@ export type Job = {
     tips?: Record<string, string>;
     wtConfig?: string;
   } | null;
+  /**
+   * ADR 0040: where Kitchen itself last moved this job's branch (a catch-up, QA's map commit, a merge into it), and
+   * when: another job's lane open meanwhile isn't blamed for that move. Recorded under the job lock, with the move.
+   */
+  kitchenMove?: { tip: string; at: string };
   /** Lane runs in this stage whose files Kitchen refused (a missing verdict, red checks). Three go to a person. */
   tries?: number;
   agentRuns: AgentRunRef[];
