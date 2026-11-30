@@ -136,6 +136,25 @@ test("refusals: no lane open, the wrong lane, uncommitted work, red checks; thre
   assert.match(String(findJob(r, id).pausedReason), /build lane failed 3 times/);
 });
 
+test("a build with no commit spends a try; one that ends BLOCKED goes to a person with the builder's words, no try spent", async () => {
+  const r = await repo();
+  const id = await toBuild(r);
+  const said = (text: string) => {
+    const j = findJob(r, id);
+    fs.writeFileSync(path.join(dirOf(r, id), String(j.running?.stream)), `${JSON.stringify({ _t: 1, type: "result", result: text })}\n`);
+  };
+  await open(r, id, "build");
+  said("READY: done, I think");
+  assert.match((await fin(r, id)).line, /nothing was built/);
+  assert.deepEqual([findJob(r, id).stage, findJob(r, id).tries], ["build", 1]);
+  await open(r, id, "build");
+  said("Tried the seed twice.\nBLOCKED: couldn't make it happen: GET /books/6 already says 1 on a fresh seed");
+  const f = await fin(r, id);
+  assert.equal(f.to, "needs-human");
+  assert.match(f.line, /the builder stopped: couldn't make it happen: GET \/books\/6/);
+  assert.equal(findJob(r, id).pausedReason, "the builder stopped: couldn't make it happen: GET /books/6 already says 1 on a fresh seed");
+});
+
 test("QA FAIL sends the job back for another round with QA's notes in the brief; out of rounds it goes to a person", async () => {
   const r = await repo("round_limit: 2\n");
   const id = await toBuild(r);

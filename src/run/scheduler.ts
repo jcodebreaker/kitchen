@@ -9,6 +9,7 @@ import { endGroup, finalLine, finalOk, runAgentSession } from "../agents/session
 import { type Config, LANE_ROLES, loadConfig, modelFor } from "../config.ts";
 import { git } from "../engine/git.ts";
 import { finish, next, type Started, start } from "../engine/jobs.ts";
+import { laneWords } from "../engine/lanes.ts";
 import type { Job, Lane, LaneSession } from "../engine/machine.ts";
 import { findJob, jobDirOf, listJobs, roundDir, updateJob } from "../engine/store.ts";
 import { appendLedger } from "../ledger/append.ts";
@@ -127,17 +128,6 @@ export function stamp(line: string, at = new Date().toISOString()): string {
     if (e && typeof e === "object" && !Array.isArray(e)) return JSON.stringify({ _t: at, ...e });
   } catch {}
   return line;
-}
-
-/** A lane's last words: claude's result text, codex's last agent message or failure. Pure. */
-export function laneWords(line: string): string | null {
-  try {
-    const e = JSON.parse(line) as { type?: string; result?: unknown; item?: { type?: string; text?: string }; error?: { message?: string } };
-    if (e.type === "result" && typeof e.result === "string") return e.result;
-    if (e.type === "item.completed" && e.item?.type === "agent_message" && e.item.text) return e.item.text;
-    if (e.type === "turn.failed" && e.error?.message) return e.error.message;
-  } catch {}
-  return null;
 }
 
 /**

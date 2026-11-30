@@ -1,6 +1,6 @@
 # See the bug fail; read the change back
 
-**Status.** Accepted, 2026-11-29, by the user ("ok go ahead"). Adds two rules to the roles. Nothing new refuses (ADR 0036).
+**Status.** Accepted, 2026-11-29, by the user ("ok go ahead"). Adds two rules to the roles, and a builder's BLOCKED reason reaches the person. Nothing new refuses (ADR 0036).
 
 ## Why
 
@@ -17,7 +17,7 @@ Two habits from pstack's verification playbooks that Kitchen's roles don't ask f
    - The final line says how it was seen: `READY: … ; seen failing: <how>`.
    - If it can't be made to happen, the final line is `BLOCKED: couldn't make it happen: <what was tried>`. Never fix a bug you didn't see.
 2. **QA reads a change back** (`roles/qa.md`). A criterion about something that changes (creates, saves, renews, deletes) passes only when QA reads the result back through the app afterwards (a GET, the page reloaded) and cites that capture. A success status or message alone is not evidence.
-3. **Both are role text only.** Kitchen doesn't parse "seen failing" and doesn't refuse a verdict without a read-back. The reviewer and the person see both in the Report. The bench's two bug tickets show whether this helps.
+3. **Both are role text only.** Kitchen doesn't parse "seen failing" and doesn't refuse a verdict without a read-back. One exception: a build that ends `BLOCKED: <why>` with no commit goes straight to Needs you with the builder's words ("the builder stopped: couldn't make it happen: …"), no try spent, no retry (ADR 0035: the person decides). "Seen failing" is in the run log and Activity. The bench's two bug tickets show whether this helps.
 
 ## Not chosen
 

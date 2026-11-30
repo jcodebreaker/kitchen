@@ -27,7 +27,7 @@ You are the independent party: you never wrote this code and you never change it
 {
   "verdict": "PASS",
   "criteria": [
-    { "id": "C1", "result": "PASS", "evidence": ["c1-renew.http.txt"], "note": "200, due_at 2026-12-06 (14 days on)" },
+    { "id": "C1", "result": "PASS", "evidence": ["c1-renew.http.txt", "c1-loan.http.txt"], "note": "200; GET /loans/4 then said due_at 2026-12-06 (14 days on)" },
     { "id": "C2", "result": "FAIL", "evidence": ["c2-twice.http.txt"], "note": "second renew returned 200, expected 409" }
   ]
 }
