@@ -10,7 +10,7 @@ import { readMapChanges } from "../verify/admit.ts";
 import { checkLines, type FeatureLines, featureLines, testedLine, versionsLine } from "./checked.ts";
 import { failureOf } from "./diagnose.ts";
 import { criteriaOf, leftOutOf, qaDir, readMeta, readQa, readReview, regressDir } from "./lanes.ts";
-import { isCheck, type Job, prOpen } from "./machine.ts";
+import { isCheck, type Job, prOpen, TICKET_ONLY } from "./machine.ts";
 import { readMessages } from "./messages.ts";
 import { findJob, JOB_ID, jobDirOf, writeAtomic } from "./store.ts";
 
@@ -296,7 +296,12 @@ function checkedHtml(repo: string, cfg: Config | null, job: Job, f: FeatureLines
       ? ""
       : '<p class="bad">No checks in kitchen.yaml: nothing ran on the code itself.</p>';
   const map = f
-    ? `<ul>${f.recipe.length ? `<li>With a recipe in the verify map (QA drives them): ${f.recipe.map((x) => `<code>${esc(x)}</code>`).join(", ")}</li>` : ""}${f.none.map((x) => (f.looked.includes(x) ? `<li class="st">no recipe: <code>${esc(x)}</code>: looked at only, not driven step by step</li>` : `<li class="bad">no recipe: <code>${esc(x)}</code>: not driven</li>`)).join("")}${
+    ? `<ul>${
+        f.recipe.length
+          ? // ADR 0043: with qa.scope: ticket, neither QA nor the merge check drives them.
+            `${cfg.qa.scope === "ticket" ? `<li class="st">${esc(TICKET_ONLY)}` : "<li>With a recipe in the verify map (QA drives them)"}: ${f.recipe.map((x) => `<code>${esc(x)}</code>`).join(", ")}</li>`
+          : ""
+      }${f.none.map((x) => (f.looked.includes(x) ? `<li class="st">no recipe: <code>${esc(x)}</code>: looked at only, not driven step by step</li>` : `<li class="bad">no recipe: <code>${esc(x)}</code>: not driven</li>`)).join("")}${
         f.unmapped.length
           ? `<li class="st">Not on the verify map: ${f.unmapped.length} changed file${f.unmapped.length === 1 ? "" : "s"} (${f.unmapped
               .slice(0, 4)

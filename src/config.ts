@@ -99,6 +99,15 @@ export const ConfigSchema = z
       .object({ confirm: z.boolean().default(false) })
       .strict()
       .prefault({}),
+    /**
+     * ADR 0043: what a job's QA and merge check drive. `ticket+recipes`: the criteria, plus the touched features'
+     * recipes (advisory, ADR 0035) in QA and on the trial merge (the regress lane). `ticket`: only the criteria; the
+     * trial merge and its checks still run, but no feature is driven: that is the sweep's and the verify runs' work.
+     */
+    qa: z
+      .object({ scope: z.enum(["ticket", "ticket+recipes"]).default("ticket+recipes") })
+      .strict()
+      .prefault({}),
     high_paths: z.array(z.string()).default(["**/migrations/**", "**/auth/**", "**/*payment*", "infra/**", ".github/**", "**/.env*"]),
     checks: z.array(Check).default([]),
     /** Readies a fresh worktree for the checks (`npm ci`): run once per worktree before the first check. */
