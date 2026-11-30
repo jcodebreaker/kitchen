@@ -101,7 +101,7 @@ The JSON also has, per ticket: the job id, its final stage (and what it waits fo
 
 ## Notes
 
-- A real run uses Claude Code signed in as the owner, through `kitchen run`, exactly as a person would. The repo is what `kitchen init --yes` makes of the fixture, so it has no `app.reset` (init says so): QA's restarts keep the data earlier checks left, as in a repo whose owner skipped that hint.
+- A real run uses Claude Code signed in as the owner, through `kitchen run`, exactly as a person would. The repo is what `kitchen init --yes` makes of the fixture. Since 2026-11-30 the fixture has `npm run reset` (it deletes `data/`), so init writes `app.reset` and QA and the merge check start on the seed. Runs before that had no reset: QA's restarts kept the data earlier checks left, and most of their failures were givens that didn't hold and recipes whose preconditions failed (renew 2/5, returned-stuck 3/5 on cdbe5c6). Don't compare medians across that change.
 - The `default` preset is likely to need more than the $10 default budget (`--estimate --models default`).
 - Never run a real bench from CI or a script: each paid run is started by hand.
 
