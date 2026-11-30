@@ -7,6 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { withFileLock } from "../lock.ts";
+import { revParse } from "./git.ts";
 import { type Job, type JobFrom, LANES, STAGES, type TicketRef } from "./machine.ts";
 
 export const kitchenDir = (repo: string) => path.join(repo, ".kitchen");
@@ -328,4 +329,24 @@ export async function updateJob(repo: string, id: string, fn: (j: Job) => Job | 
     if (text !== `${JSON.stringify(disk, null, 2)}\n`) writeAtomic(jobFile(dir), text);
     return next;
   });
+}
+
+/**
+ * ADR 0040: Kitchen moves a branch (`move`: a merge or commit into it, an update-ref). When it is a job's branch, the
+ * move runs under that job's lock and records where it left the branch (`kitchenMove`), so a lane of another job open
+ * meanwhile isn't blamed for it (movedOthers reads it under the same lock). Any other branch: just the move.
+ */
+export async function kitchenMoves<T>(repo: string, branch: string, move: () => Promise<T>): Promise<T> {
+  const owner = branch ? listJobs(repo).find((j) => j.branch === branch) : undefined;
+  if (!owner) return move();
+  let out: { v: T } | undefined;
+  await updateJob(repo, owner.id, async (j) => {
+    const ref = `refs/heads/${branch}`;
+    const before = await revParse(repo, ref);
+    out = { v: await move() };
+    const after = await revParse(repo, ref);
+    if (after && after !== before) j.kitchenMove = { tip: after, at: new Date().toISOString() };
+    return j;
+  });
+  return (out as { v: T }).v;
 }

@@ -18,7 +18,7 @@ import { withFileLock } from "../lock.ts";
 import { composeProject, startApp, stopApp } from "../qa/app.ts";
 import { branchExists, git, gitOut, revParse, worktrees } from "./git.ts";
 import type { Job } from "./machine.ts";
-import { kitchenDir } from "./store.ts";
+import { kitchenDir, kitchenMoves } from "./store.ts";
 
 /** A trial merge kept for its touched features to be driven before it lands (ADR 0017 §3). */
 export type Drive = { onto: string; sha: string; wt: string; features: string[] };
@@ -142,7 +142,9 @@ export async function catchUpWithTarget(repo: string, cfg: Config, wt: string, j
   const pending = await revParse(wt, "MERGE_HEAD");
   if (pending) return { tip: pending, merged: "conflict", conflicts: await unmerged() };
   if ((await git(wt, ["merge-base", "--is-ancestor", tip, "HEAD"], { allowFail: true })).code === 0) return { tip, merged: "already", conflicts: [] };
-  const m = await git(wt, [...IDENTITY, "merge", "--no-ff", "--no-edit", "-m", `Merge ${target} into ${job.branch}`, tip], { allowFail: true });
+  const m = await kitchenMoves(repo, job.branch, () =>
+    git(wt, [...IDENTITY, "merge", "--no-ff", "--no-edit", "-m", `Merge ${target} into ${job.branch}`, tip], { allowFail: true }),
+  );
   if (!m.code) return { tip, merged: "clean", conflicts: [] };
   const conflicts = await unmerged();
   if (!conflicts.length) {
@@ -304,7 +306,10 @@ export async function mergeToTarget(
           }
         }
         if (cfg.forge.kind === "local") {
-          const r = await git(repo, ["update-ref", "-m", `kitchen: merge ${job.branch}`, `refs/heads/${name}`, sha, onto], { allowFail: true });
+          // A target may be another job's branch (--into): that job's lanes aren't blamed for this move (ADR 0040).
+          const r = await kitchenMoves(repo, name, () =>
+            git(repo, ["update-ref", "-m", `kitchen: merge ${job.branch}`, `refs/heads/${name}`, sha, onto], { allowFail: true }),
+          );
           if (r.code) return { ok: false, why: `${name} moved while the checks ran; the next pass tries again`, back: false };
           return { ok: true, sha, via: "local" };
         }
