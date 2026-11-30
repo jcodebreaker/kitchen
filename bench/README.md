@@ -21,7 +21,7 @@ npm run bench -- --dry --repeat 2                   # the repeat and the median 
 | `--models <preset>` | `cheap` (default): intake haiku, build sonnet, QA haiku, review haiku. `haiku`: every lane haiku. `default`: Kitchen's own defaults (intake and build opus, QA and review sonnet). The merge check runs on QA's model |
 | `--dry` | a stand-in agent (`dry/agent.mjs`, set as `KITCHEN_CLAUDE_BIN`, as the scheduler tests do) plays every lane the right way: intake makes the right call, Build commits the reference change (`dry/ref.mjs`), QA, review and the merge check pass. Everything else is Kitchen's real code: init, the scheduler, moves, checks, merges into staging, catch-ups. It proves the pipeline and the oracles, never Kitchen's quality |
 | `--paid` | required for a real run; without it (and without `--dry`) the bench prints the estimate and starts nothing |
-| `--max-usd n` | the run's budget, passed to `kitchen run --max-usd` (default 10). With `--repeat` it caps each run; the bench prints the total up front (`5 runs × up to $10 = up to $50`) |
+| `--max-usd n` | the run's budget, passed to `kitchen run --max-usd` (default 10). With `--repeat` it caps each run; the bench prints the total up front (`5 runs × up to $10.00 = up to $50.00`), and at the end what all the runs spent, invalid ones included (`spent $11.40 over 5 runs, 4 valid`) |
 | `--repeat n` | run the whole bench n times in a row (default 1), each on a fresh fixture copy with its own JSON and row; with n ≥ 2, then add the median of the valid runs (below) |
 | `--estimate` | print the expected cost and exit; `--ledger <ledger.jsonl>` adds a real repo's lane costs to what it knows |
 | `--out <dir>` | where the run folder goes (default the OS temp dir; never inside this repo) |
@@ -42,9 +42,16 @@ With `--repeat n` it does all of that n times, then writes the median (next sect
 
 ## Invalid runs and the median
 
-A run is **invalid** when a lane lost the API rather than Kitchen failing: `kitchen run` printed a line with `: lost the API (` or `ended before doing anything` (a session that died before its first step, ADR 0030). Its JSON has `summary.invalid: "API"` and that line in `summary.invalidLine`; its row's mode reads `invalid (API)`. Its numbers stay in the row, but it is left out of every median: a network failure says nothing about Kitchen.
+A run is **invalid** when `kitchen run` printed one of these lines (an `API` line wins over a `tool` one):
 
-After n ≥ 2 runs the bench prints one line with the median and adds a row with mode `median of K` (`median of K (dry)` for dry runs), K being the valid runs, and writes `results/<date>-<sha>-<preset>[-dry]-xN.json` with the aggregate and the run files (each marked invalid or not). When no run is valid it says so and writes no median. Reading the median row:
+| mode | the line | what it means |
+|---|---|---|
+| `invalid (API)` | `: lost the API (` | a lane lost the API: the network, the service or the account. Not Kitchen's failure |
+| `invalid (tool)` | `ended before doing anything` (ADR 0030 §1) | a lane session died before its first step: a signed-out tool, an unknown model, or a Kitchen regression in the lane command. Look at it before running again |
+
+Its JSON has `summary.invalid` (`"API"` or `"tool"`) and that line in `summary.invalidLine`; its row's mode reads as above. Its numbers stay in the row, but it is left out of every median. The bench prints why each invalid run is invalid and exits 1 when any run was, `--repeat 1` included.
+
+After n ≥ 2 runs the bench prints one line with the median and adds a row with mode `median of K` (`median of K (dry)` for dry runs), K being the valid runs, and writes `results/<date>-<sha>-<preset>[-dry]-xN.json` with the aggregate and the run files (each marked invalid or not). When no run is valid it says so and writes no median. When fewer than 5 runs are valid (an invalid run makes `--repeat 5` a median of 4), the median line says so: `4 of 5 valid: not enough to compare on`; run more before comparing. Reading the median row:
 
 | column | in a median row |
 |---|---|
@@ -79,7 +86,7 @@ All small, so cheap models can do them.
 | column | meaning |
 |---|---|
 | date | the run's day (UTC) |
-| mode | `real` (model calls, paid) or `dry` (the stand-in, $0); `invalid (API)` for a run that lost the API; `median of K` for a `--repeat` median |
+| mode | `real` (model calls, paid) or `dry` (the stand-in, $0); `invalid (API)` or `invalid (tool)` for an invalid run (above); `median of K` for a `--repeat` median |
 | Kitchen | the commit measured (`git rev-parse --short HEAD`), `-dirty` when `src/`, `roles/`, `skills/` or `hooks/` had changes |
 | preset | the model preset |
 | oracle pass | tickets whose oracle passed, of those run: **the number that matters** |

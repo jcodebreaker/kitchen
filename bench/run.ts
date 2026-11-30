@@ -7,8 +7,8 @@
 // Kitchen's QA. Results: bench/results/<date>-<sha>-<preset>[-dry].json and a row in bench/results/SUMMARY.md.
 //
 // --repeat n runs all of that n times in a row, each on a fresh fixture copy with its own JSON and row, then adds the
-// median of the valid runs (bench/aggregate.ts): one run is noise. A run whose `kitchen run` lost the API is invalid
-// (its row says so) and left out of the median: a network failure is not Kitchen's.
+// median of the valid runs (bench/aggregate.ts): one run is noise. A run where a lane lost the API, or a lane session
+// ended before doing anything, is invalid: its row says so, it is left out of the median, and the bench exits 1.
 //
 // --dry runs the same pipeline with a stand-in agent (bench/dry/agent.mjs as KITCHEN_CLAUDE_BIN): $0, no model. A real
 // run spends money: it needs --paid, which only the owner adds, once per run.
@@ -218,7 +218,7 @@ async function main() {
     log(est());
     return 0;
   }
-  const total = `${a.repeat} runs × up to $${a.maxUsd} = up to $${a.repeat * a.maxUsd}`;
+  const total = `${a.repeat} runs × up to $${a.maxUsd.toFixed(2)} = up to $${(a.repeat * a.maxUsd).toFixed(2)}`;
   if (!a.dry && !a.paid) {
     log(est());
     if (a.repeat > 1) log(`--repeat ${a.repeat}: ${total}`);
@@ -232,17 +232,23 @@ async function main() {
     if (a.repeat > 1) log(`\n=== run ${i} of ${a.repeat} ===`);
     runs.push(await benchOnce(a, sha));
   }
-  if (a.repeat < 2) return 0;
-
-  // The median of the valid runs: one line, one row in SUMMARY.md, one JSON naming the run files.
-  const date = new Date().toISOString().slice(0, 10);
   const invalid = runs.filter((r) => r.result.summary.invalid);
+  const valid = runs.length - invalid.length;
+  const median = a.repeat < 2 ? 0 : writeMedian(a, sha, runs);
+  const spent = runs.reduce((sum, r) => sum + r.result.summary.usd, 0);
+  log(`\nspent $${spent.toFixed(2)} over ${runs.length} run${runs.length === 1 ? "" : "s"}, ${valid} valid`);
+  for (const r of invalid) log(`invalid (${r.result.summary.invalid}): ${r.file}: ${INVALID_WHY[r.result.summary.invalid as keyof typeof INVALID_WHY]}`);
+  return invalid.length ? 1 : median;
+}
+
+/** The median of `runs`' valid ones: one line, one row in SUMMARY.md, one JSON naming the run files. 1 when there is none. */
+function writeMedian(a: Args, sha: string, runs: { result: RunResult; file: string }[]): number {
+  const date = new Date().toISOString().slice(0, 10);
   const g = aggregate(runs.map((r) => r.result));
-  log(
-    `\n=== ${a.repeat} runs, ${a.repeat - invalid.length} valid${invalid.length ? ` (invalid, lost the API: ${invalid.map((r) => r.file).join(", ")})` : ""} ===`,
-  );
+  const valid = g?.valid ?? 0;
+  log(`\n=== ${a.repeat} runs, ${valid} valid ===`);
   if (!g) {
-    log("no valid run, so no median: every run lost the API, and nothing here says anything about Kitchen");
+    log("no valid run, so no median: nothing here says anything about Kitchen");
     return 1;
   }
   const name = `${date}-${sha}-${a.preset}${a.dry ? "-dry" : ""}-x${a.repeat}`;
@@ -256,14 +262,29 @@ async function main() {
   const summary = path.join(RESULTS, "SUMMARY.md");
   const row = aggregateRow(g, { date, dry: a.dry, kitchen: sha, preset: a.preset, file: path.basename(file) });
   fs.appendFileSync(summary, `${row}\n`);
-  log(`median of ${g.valid}: oracle pass ${oracleCell(g)} · ${usdCell(g)} · wall ${wall(g.wallSecs)} · ${perTicketCell(g)}`);
+  const short = valid < COMPARE_MIN ? ` · ${valid} of ${a.repeat} valid: not enough to compare on (that takes ${COMPARE_MIN} valid runs)` : "";
+  log(`median of ${valid}: oracle pass ${oracleCell(g)} · ${usdCell(g)} · wall ${wall(g.wallSecs)} · ${perTicketCell(g)}${short}`);
   log(row);
   log(`\naggregate: ${path.relative(ROOT, file)} · row added to ${path.relative(ROOT, summary)}`);
   return 0;
 }
 
-/** Lines in `kitchen run`'s output that mean a lane lost the API: the run says nothing about Kitchen. */
-const API_LOST = [": lost the API (", "ended before doing anything"];
+/** Two Kitchen versions are compared on medians of at least this many valid runs each (bench/README.md). */
+const COMPARE_MIN = 5;
+
+/**
+ * Lines in `kitchen run`'s output that make a run invalid; an API line wins over a tool line. `API`: a lane lost the API (network,
+ * service, account). `tool`: a lane session ended before doing anything (ADR 0030 §1): a signed-out tool, an unknown
+ * model, or Kitchen's own lane command broken. Either way the run says nothing about how well Kitchen works.
+ */
+const INVALID_MARKS = [
+  { mark: ": lost the API (", label: "API" },
+  { mark: "ended before doing anything", label: "tool" },
+] as const;
+const INVALID_WHY = {
+  API: "a lane lost the API (network, service or account), not a Kitchen failure",
+  tool: "a lane session ended before doing anything: a signed-out tool, an unknown model, or a Kitchen regression in the lane command. Look at it",
+};
 
 /** One whole bench run on a fresh fixture copy: its JSON and SUMMARY.md row written, the result returned. */
 async function benchOnce(a: Args, sha: string): Promise<{ result: RunResult & { mode: string }; file: string }> {
@@ -353,8 +374,12 @@ async function benchOnce(a: Args, sha: string): Promise<{ result: RunResult & { 
   clearTimeout(timer);
   await new Promise((r) => runOut.end(r));
   const runSecs = Math.round((Date.now() - tRun) / 1000);
-  const apiLost = runText.split("\n").find((l) => API_LOST.some((m) => l.includes(m)));
-  if (apiLost) log(`  INVALID: a lane lost the API; this run is left out of any median (${apiLost.trim()})`);
+  const lines = runText.split("\n");
+  const hit = INVALID_MARKS.flatMap((m) => {
+    const line = lines.find((l) => l.includes(m.mark));
+    return line ? [{ label: m.label, line: line.trim() }] : [];
+  })[0];
+  if (hit) log(`  INVALID (${hit.label}): ${INVALID_WHY[hit.label]}; left out of any median. ${hit.line}`);
 
   // 5. Judge each ticket by its oracle on the merged staging, and read what Kitchen did from its job files and ledger.
   const jobFile = (key: string) => (ids[key] ? path.join(repo, ".kitchen", "jobs", ids[key], "job.json") : "");
@@ -416,7 +441,7 @@ async function benchOnce(a: Args, sha: string): Promise<{ result: RunResult & { 
       runExit: runCode,
       timedOut,
       vacuousOracles: vacuous,
-      ...(apiLost ? { invalid: "API", invalidLine: apiLost.trim() } : {}),
+      ...(hit ? { invalid: hit.label, invalidLine: hit.line } : {}),
     },
     tickets: perTicket,
     lanes,
