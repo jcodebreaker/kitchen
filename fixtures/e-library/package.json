@@ -5,5 +5,9 @@
   "description": "Small lending library API: books, members and loans",
   "type": "module",
   "engines": { "node": ">=20.11" },
-  "scripts": { "start": "node server.js", "test": "node --test" }
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test",
+    "reset": "node -e \"require('node:fs').rmSync(process.env.DATA_DIR || 'data', { recursive: true, force: true })\""
+  }
 }

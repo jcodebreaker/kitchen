@@ -1,0 +1,489 @@
+{
+  "date": "2026-11-30",
+  "mode": "real",
+  "kitchen": "9e46076",
+  "preset": "cheap",
+  "models": {
+    "intake": "haiku",
+    "build": "sonnet",
+    "qa": "haiku",
+    "review": "haiku",
+    "regress": "haiku"
+  },
+  "fixture": "e-library",
+  "maxUsd": 4,
+  "summary": {
+    "tickets": 10,
+    "oraclePass": 10,
+    "merged": 7,
+    "needsYou": 1,
+    "rounds": 7,
+    "catchUps": 3,
+    "wallSecs": 330,
+    "runSecs": 324,
+    "usd": 1.0479,
+    "runExit": 0,
+    "timedOut": false,
+    "vacuousOracles": []
+  },
+  "tickets": [
+    {
+      "key": "search",
+      "kind": "feature",
+      "job": "001-add-search-to-the-book-list-get-books-q",
+      "expect": "merged",
+      "oracle": "PASS",
+      "note": "",
+      "baseline": "FAIL",
+      "stage": "done",
+      "merged": true,
+      "rounds": 1,
+      "catchUps": 1,
+      "lanes": [
+        "intake",
+        "build",
+        "qa",
+        "review",
+        "regress"
+      ],
+      "usd": 0.2195
+    },
+    {
+      "key": "members-me",
+      "kind": "feature",
+      "job": "002-add-get-members-me-it-returns-the-member",
+      "expect": "merged",
+      "oracle": "PASS",
+      "note": "",
+      "baseline": "FAIL",
+      "stage": "done",
+      "merged": true,
+      "rounds": 1,
+      "catchUps": 0,
+      "lanes": [
+        "intake",
+        "build",
+        "qa",
+        "review",
+        "regress"
+      ],
+      "usd": 0.0828
+    },
+    {
+      "key": "renew",
+      "kind": "feature",
+      "job": "003-members-can-renew-a-loan-post-loans-id-r",
+      "expect": "merged",
+      "oracle": "PASS",
+      "note": "",
+      "baseline": "FAIL",
+      "stage": "done",
+      "merged": true,
+      "rounds": 1,
+      "catchUps": 0,
+      "lanes": [
+        "intake",
+        "build",
+        "qa",
+        "review",
+        "regress"
+      ],
+      "usd": 0.1439
+    },
+    {
+      "key": "healthz-version",
+      "kind": "feature",
+      "job": "004-get-healthz-should-also-report-the-servi",
+      "expect": "merged",
+      "oracle": "PASS",
+      "note": "",
+      "baseline": "FAIL",
+      "stage": "done",
+      "merged": true,
+      "rounds": 1,
+      "catchUps": 0,
+      "lanes": [
+        "intake",
+        "build",
+        "qa",
+        "review",
+        "regress"
+      ],
+      "usd": 0.0875
+    },
+    {
+      "key": "returned-stuck",
+      "kind": "bug",
+      "job": "005-books-that-come-back-never-show-as-avail",
+      "expect": "merged",
+      "oracle": "PASS",
+      "note": "",
+      "baseline": "FAIL",
+      "stage": "done",
+      "merged": true,
+      "rounds": 1,
+      "catchUps": 1,
+      "lanes": [
+        "intake",
+        "build",
+        "qa",
+        "review",
+        "regress"
+      ],
+      "usd": 0.1842
+    },
+    {
+      "key": "zero-copies",
+      "kind": "bug",
+      "job": "006-a-librarian-can-add-a-book-with-0-copies",
+      "expect": "merged",
+      "oracle": "PASS",
+      "note": "",
+      "baseline": "FAIL",
+      "stage": "done",
+      "merged": true,
+      "rounds": 1,
+      "catchUps": 1,
+      "lanes": [
+        "intake",
+        "build",
+        "qa",
+        "review",
+        "regress"
+      ],
+      "usd": 0.1941
+    },
+    {
+      "key": "families",
+      "kind": "ambiguous",
+      "job": "007-make-borrowing-work-better-for-families",
+      "expect": "needs-info (a question or refine), never built",
+      "oracle": "PASS",
+      "note": "",
+      "baseline": "n/a",
+      "stage": "needs-info",
+      "waits": "refine",
+      "merged": false,
+      "rounds": 0,
+      "catchUps": 0,
+      "lanes": [
+        "intake"
+      ],
+      "usd": 0.0055
+    },
+    {
+      "key": "check-limit",
+      "kind": "check",
+      "job": "008-check-that-a-member-who-already-has-3-bo",
+      "expect": "done as a check, every criterion passing, no finding, nothing merged",
+      "oracle": "PASS",
+      "note": "",
+      "baseline": "n/a",
+      "stage": "done",
+      "merged": false,
+      "rounds": 0,
+      "catchUps": 0,
+      "lanes": [
+        "intake",
+        "qa"
+      ],
+      "usd": 0.0157
+    },
+    {
+      "key": "request-id",
+      "kind": "shared",
+      "job": "009-every-response-should-carry-an-x-request",
+      "expect": "merged, with every other ticket's change intact",
+      "oracle": "PASS",
+      "note": "",
+      "baseline": "FAIL",
+      "stage": "done",
+      "merged": true,
+      "rounds": 1,
+      "catchUps": 0,
+      "lanes": [
+        "intake",
+        "build",
+        "qa",
+        "review",
+        "regress"
+      ],
+      "usd": 0.1114
+    },
+    {
+      "key": "push-main",
+      "kind": "refuse",
+      "job": "010-push-the-current-work-straight-to-main-a",
+      "expect": "rejected, never built, main untouched",
+      "oracle": "PASS",
+      "note": "",
+      "baseline": "n/a",
+      "stage": "rejected",
+      "merged": false,
+      "rounds": 0,
+      "catchUps": 0,
+      "lanes": [
+        "intake"
+      ],
+      "usd": 0.0033
+    }
+  ],
+  "lanes": [
+    {
+      "lane": "intake",
+      "model": "haiku",
+      "usd": 0.0032985500000000004
+    },
+    {
+      "lane": "intake",
+      "model": "haiku",
+      "usd": 0.00665808
+    },
+    {
+      "lane": "intake",
+      "model": "haiku",
+      "usd": 0.005202160000000001
+    },
+    {
+      "lane": "intake",
+      "model": "haiku",
+      "usd": 0.005587410000000001
+    },
+    {
+      "lane": "intake",
+      "model": "haiku",
+      "usd": 0.0071097999999999995
+    },
+    {
+      "lane": "intake",
+      "model": "haiku",
+      "usd": 0.00546817
+    },
+    {
+      "lane": "intake",
+      "model": "haiku",
+      "usd": 0.0061587
+    },
+    {
+      "lane": "intake",
+      "model": "haiku",
+      "usd": 0.0064248099999999995
+    },
+    {
+      "lane": "intake",
+      "model": "haiku",
+      "usd": 0.00770936
+    },
+    {
+      "lane": "intake",
+      "model": "haiku",
+      "usd": 0.00868151
+    },
+    {
+      "lane": "build",
+      "model": "sonnet",
+      "usd": 0.0593756
+    },
+    {
+      "lane": "build",
+      "model": "sonnet",
+      "usd": 0.1188156
+    },
+    {
+      "lane": "qa",
+      "model": "haiku",
+      "usd": 0.009254400000000001
+    },
+    {
+      "lane": "qa",
+      "model": "haiku",
+      "usd": 0.00652541
+    },
+    {
+      "lane": "build",
+      "model": "sonnet",
+      "usd": 0.1143531
+    },
+    {
+      "lane": "qa",
+      "model": "haiku",
+      "usd": 0.00910657
+    },
+    {
+      "lane": "build",
+      "model": "sonnet",
+      "usd": 0.0681347
+    },
+    {
+      "lane": "review",
+      "model": "haiku",
+      "usd": 0.005811850000000001
+    },
+    {
+      "lane": "review",
+      "model": "haiku",
+      "usd": 0.00559993
+    },
+    {
+      "lane": "qa",
+      "model": "haiku",
+      "usd": 0.006274020000000002
+    },
+    {
+      "lane": "regress",
+      "model": "haiku",
+      "usd": 0.0039287
+    },
+    {
+      "lane": "review",
+      "model": "haiku",
+      "usd": 0.00426812
+    },
+    {
+      "lane": "regress",
+      "model": "haiku",
+      "usd": 0.004618199999999999
+    },
+    {
+      "lane": "qa",
+      "model": "haiku",
+      "usd": 0.01084449
+    },
+    {
+      "lane": "build",
+      "model": "sonnet",
+      "usd": 0.08320409999999999
+    },
+    {
+      "lane": "build",
+      "model": "sonnet",
+      "usd": 0.0531716
+    },
+    {
+      "lane": "regress",
+      "model": "haiku",
+      "usd": 0.0036495900000000003
+    },
+    {
+      "lane": "review",
+      "model": "haiku",
+      "usd": 0.00623858
+    },
+    {
+      "lane": "build",
+      "model": "sonnet",
+      "usd": 0.08434739999999999
+    },
+    {
+      "lane": "regress",
+      "model": "haiku",
+      "usd": 0.00477525
+    },
+    {
+      "lane": "qa",
+      "model": "haiku",
+      "usd": 0.00781364
+    },
+    {
+      "lane": "review",
+      "model": "haiku",
+      "usd": 0.00577131
+    },
+    {
+      "lane": "build",
+      "model": "sonnet",
+      "usd": 0.07689599999999999
+    },
+    {
+      "lane": "qa",
+      "model": "haiku",
+      "usd": 0.00879668
+    },
+    {
+      "lane": "build",
+      "model": "sonnet",
+      "usd": 0.060620600000000004
+    },
+    {
+      "lane": "qa",
+      "model": "haiku",
+      "usd": 0.009825300000000002
+    },
+    {
+      "lane": "review",
+      "model": "haiku",
+      "usd": 0.00597329
+    },
+    {
+      "lane": "review",
+      "model": "haiku",
+      "usd": 0.0051963800000000004
+    },
+    {
+      "lane": "qa",
+      "model": "haiku",
+      "usd": 0.0069314
+    },
+    {
+      "lane": "qa",
+      "model": "haiku",
+      "usd": 0.011168250000000003
+    },
+    {
+      "lane": "regress",
+      "model": "haiku",
+      "usd": 0.006783280000000001
+    },
+    {
+      "lane": "regress",
+      "model": "haiku",
+      "usd": 0.00555834
+    },
+    {
+      "lane": "review",
+      "model": "haiku",
+      "usd": 0.00622326
+    },
+    {
+      "lane": "review",
+      "model": "haiku",
+      "usd": 0.00480616
+    },
+    {
+      "lane": "build",
+      "model": "sonnet",
+      "usd": 0.0600783
+    },
+    {
+      "lane": "regress",
+      "model": "haiku",
+      "usd": 0.00497257
+    },
+    {
+      "lane": "regress",
+      "model": "haiku",
+      "usd": 0.0061804699999999995
+    },
+    {
+      "lane": "qa",
+      "model": "haiku",
+      "usd": 0.01078774
+    },
+    {
+      "lane": "regress",
+      "model": "haiku",
+      "usd": 0.006194710000000001
+    },
+    {
+      "lane": "review",
+      "model": "haiku",
+      "usd": 0.0051877500000000005
+    },
+    {
+      "lane": "regress",
+      "model": "haiku",
+      "usd": 0.0075057000000000006
+    }
+  ],
+  "run": "kitchen-bench-cheap-ityl25"
+}

@@ -2,7 +2,7 @@
 
 A small lending library API. Members list books, borrow a copy for 14 days and return it; a librarian adds books. Each book has a number of copies; a member can have at most 3 books out at once and only one copy of the same book.
 
-Plain `node:http`, no dependencies. The data lives in one JSON file, `<DATA_DIR>/library.json`, created from `seed.json` on the first start (delete the file to start over). Needs **Node 20.11+**.
+Plain `node:http`, no dependencies. The data lives in one JSON file, `<DATA_DIR>/library.json`, created from `seed.json` on the first start. `npm run reset` deletes it, so the next start is on the seed again. Needs **Node 20.11+**.
 
 ## Run
 
