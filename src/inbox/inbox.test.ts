@@ -377,6 +377,21 @@ test("the schedule: launchd's StartCalendarInterval or a systemd timer with Pers
 
 test("triage reads and runs commands, never edits or starts a subagent: refused, not just unapproved", () => {
   const argv = triageCommand(parseConfig("{}\n"), "go", { bin: "/opt/claude" });
-  assert.ok(!TRIAGE_TOOLS.some((t) => ["Agent", "Task", "Edit", "Write"].includes(t)));
+  assert.ok(!TRIAGE_TOOLS.some((t) => ["Agent", "Task", "Edit", "Write", "Skill"].includes(t)));
+  // ADR 0039: only its tools, the repo's settings, no MCP servers, plugins or skills; personal_setup keeps the tools.
+  const at = argv.indexOf("--tools");
+  assert.deepEqual(argv.slice(at, at + 7), [
+    "--tools",
+    TRIAGE_TOOLS.join(","),
+    "--setting-sources",
+    "project,local",
+    "--strict-mcp-config",
+    "--disable-slash-commands",
+    "--allowedTools",
+  ]);
+  assert.deepEqual(argv.slice(0, 3), ["/opt/claude", "-p", "go"]);
+  const own = triageCommand(parseConfig("agent: { personal_setup: true }\n"), "go", { bin: "/opt/claude" });
+  assert.ok(!own.some((a) => ["--setting-sources", "--strict-mcp-config", "--disable-slash-commands"].includes(a)));
+  assert.equal(own[own.indexOf("--tools") + 1], TRIAGE_TOOLS.join(","));
   assert.deepEqual(argv[argv.indexOf("--disallowedTools") + 1].split(","), ["Agent", "Task", "Edit", "MultiEdit", "Write", "NotebookEdit"]);
 });

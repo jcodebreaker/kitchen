@@ -11,6 +11,8 @@ test("defaults: staging from main, 400 lines, four lanes at once, no app", () =>
   assert.equal(appUrl(c.app), null);
   assert.equal(modelFor(c, "builder"), "opus");
   assert.equal(modelFor(c, "qa"), "sonnet");
+  assert.equal(c.agent.personal_setup, false, "ADR 0039: lanes start clean");
+  assert.equal(parseConfig("agent: { personal_setup: true }\n").agent.personal_setup, true);
 });
 
 test("an unknown key is refused; staging can never be the base, main or master", () => {
