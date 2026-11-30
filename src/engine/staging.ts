@@ -126,7 +126,7 @@ export async function targetTip(repo: string, cfg: Config, branch: string): Prom
 /** The commit staging points at (origin's on GitHub, after a fetch). */
 export const stagingTip = (repo: string, cfg: Config) => targetTip(repo, cfg, cfg.staging.branch);
 
-export type CatchUp = { tip: string; merged: "already" | "clean" | "conflict"; conflicts: string[] };
+export type CatchUp = { tip: string; merged: "already" | "clean" | "conflict" | "skipped"; conflicts: string[] };
 
 /**
  * Bring the target's tip into a job's worktree before a Build round, so a job that conflicted with its target (or
@@ -147,7 +147,10 @@ export async function catchUpWithTarget(repo: string, cfg: Config, wt: string, j
   const conflicts = await unmerged();
   if (!conflicts.length) {
     // Not a conflict (e.g. an untracked file in the way): leave the worktree as it was.
-    await git(wt, ["merge", "--abort"], { allowFail: true });
+    if (await revParse(wt, "MERGE_HEAD")) await git(wt, ["merge", "--abort"], { allowFail: true });
+    // ADR 0037: a session cut off (the API lost) left changes git won't merge over. They stay, unmerged; the merge
+    // check brings the target in later.
+    if ((await git(wt, ["status", "--porcelain"], { allowFail: true })).stdout.trim()) return { tip, merged: "skipped", conflicts: [] };
     throw new Error(`could not merge ${target} into ${job.branch}: ${(m.stderr || m.stdout).trim().split("\n").pop()}`);
   }
   return { tip, merged: "conflict", conflicts };
