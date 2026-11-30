@@ -130,7 +130,7 @@ A ticket already started it (above). By hand, in a terminal: `kitchen run`, the 
 - **One run per repo.** `.kitchen/run.lock` decides it; a second `kitchen run` says it is already running.
 - **Logs.** Each lane's raw stream is `.kitchen/jobs/<id>/rounds/<n>/<lane>.jsonl`; `.kitchen/run.log` is the readable log of a detached run.
 - **Budget.** `--max-usd` (or `agent.max_usd`) is the whole run's budget, summed over its lane sessions: each Claude lane gets a share of what is left as `--max-budget-usd`, and once less than a lane needs is left, nothing new starts. Codex reports tokens, not dollars, so no cap applies to it.
-- **A tool that fails before any work** (not signed in, a rate limit, an unknown model) stops the run with the tool's last line, "Nothing more started", and spends no try; so do three lane sessions in a row that crash.
+- **A tool that fails before any work** (not signed in, a rate limit, an unknown model) stops the run with the tool's last line, "Nothing more started", and spends no try; so does a session the API ended, whatever it did before ("lost the API", ADR 0037: its lane starts again on the next run). Three lane sessions in a row that crash stop the run too.
 - **Stopping.** `kitchen run --stop` ends the run and every lane; the jobs keep their state and the next run starts those lanes again. `kitchen stop <id>` and `kitchen remove <id>` end that job's lane session at once.
 - **Nothing left running** (ADR 0029). Every session runs in its own process group: when it ends (or is stopped), the group goes, with anything its agent started by hand. A job's app is stopped on every way out of a lane, and when the queue drains Kitchen stops every app whose job isn't in a running lane.
 

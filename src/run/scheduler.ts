@@ -139,14 +139,28 @@ export function laneWords(line: string): string | null {
   return null;
 }
 
-/** Pure: the agent did something (a message or a tool call): claude's assistant/user turns, codex's items. */
+/**
+ * Pure: the agent did something (a message or a tool call): claude's assistant/user turns, codex's items. ADR 0037:
+ * claude's synthetic API error message is not work.
+ */
 export function workLine(line: string): boolean {
   try {
-    const t = (JSON.parse(line) as { type?: unknown }).type;
-    return t === "assistant" || t === "user" || t === "item.started" || t === "item.completed";
+    const e = JSON.parse(line) as { type?: unknown; is_api_error_message?: unknown };
+    if (e.type === "assistant" && e.is_api_error_message === true) return false;
+    return e.type === "assistant" || e.type === "user" || e.type === "item.started" || e.type === "item.completed";
   } catch {
     return false;
   }
+}
+
+/** Pure, ADR 0037: the API ended the session (claude's `terminal_reason: "api_error"`, codex's `turn.failed`): its words, or null. */
+export function apiLost(line: string): string | null {
+  try {
+    const e = JSON.parse(line) as { type?: unknown; terminal_reason?: unknown; result?: unknown; error?: { message?: unknown } };
+    if (e.type === "result" && e.terminal_reason === "api_error") return typeof e.result === "string" && e.result ? e.result : "api_error";
+    if (e.type === "turn.failed") return typeof e.error?.message === "string" && e.error.message ? e.error.message : "turn failed";
+  } catch {}
+  return null;
 }
 
 /** Pure: codex exec's token usage on a `turn.completed` line (it reports tokens, not dollars), or null. */
@@ -227,6 +241,7 @@ async function lane(repo: string, cfg: Config, s: Started, st: State, o: { grace
     let final = false;
     let ok = false;
     let worked = false;
+    let lost: string | null = null;
     let stderr = "";
     const tokens: Record<string, number> = {};
     const r = await runAgentSession(argv, {
@@ -254,6 +269,7 @@ async function lane(repo: string, cfg: Config, s: Started, st: State, o: { grace
         act?.write(`${stamp(l)}\n`);
         words = laneWords(l) ?? words;
         worked ||= workLine(l);
+        lost = apiLost(l) ?? lost;
         if (finalLine(l)) {
           final = true;
           ok = finalOk(l);
@@ -293,6 +309,15 @@ async function lane(repo: string, cfg: Config, s: Started, st: State, o: { grace
     if (subtype === "error_max_budget_usd") {
       st.budgetOut = true;
       out(`${job.id}  ${s.lane} agent reached its share of the budget: the lane stays open (a run with more budget starts it again); nothing new starts`);
+      return;
+    }
+    // ADR 0037: the API ended the session, whatever it did before: not the agent's doing. The lane stays open (its
+    // checkout as it is), no try is spent, and nothing more starts.
+    if (lost !== null) {
+      st.failed = true;
+      out(
+        `kitchen run: ${job.id} ${s.lane}: lost the API (${lastOf(lost).slice(0, 300)}). Nothing more started; ${job.id} stays in ${s.lane}, the next run starts it again.`,
+      );
       return;
     }
     // ADR 0030 §1: the tool itself failed (not logged in, a rate limit, a model it doesn't know, no network): the
