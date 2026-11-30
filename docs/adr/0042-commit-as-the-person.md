@@ -24,3 +24,7 @@ Kitchen works for the person who runs it, on their machine, with their git. Its 
 - **Plain `git var` without `useConfigOnly`:** it succeeds with a guessed `user@host` address that no forge links to anyone.
 - **A `Kitchen-Commit:` trailer to mark its commits:** nothing needs it; the recorded SHAs are exact, and a trailer is as forgeable as an author.
 - **Keeping the person's signing:** a hidden passphrase prompt is a stuck Kitchen.
+
+## Noted
+
+- A lane can change the repo's `user.email` (`git config` in the shared `.git/config`), and Kitchen's next merge then carries that identity. A Claude lane can already commit as anyone on its own branch, so this adds little; Kitchen still recognises its own commits by SHA.
