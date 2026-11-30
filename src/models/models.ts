@@ -9,6 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { parseDocument } from "yaml";
 import { claudeBin, codexBin } from "../agents/find-bin.ts";
+import { readCodexSetupText } from "../agents/provider.ts";
 import { runAgentSession } from "../agents/session.ts";
 import { type Config, configFile, LANE_ROLES, type LaneRole, loadConfig, modelFor, parseConfig, profileOf, TIERS, TOOLS, type Tool } from "../config.ts";
 
@@ -35,29 +36,8 @@ export function parseCodexConfig(text: string): {
   provider?: string;
   providers: Record<string, { base_url?: string; env_key?: string; name?: string }>;
 } {
-  const out: ReturnType<typeof parseCodexConfig> = { providers: {} };
-  let section: string | null = null;
-  for (const raw of text.split("\n")) {
-    const l = raw.replace(/\s+#.*$/, "").trim();
-    if (!l || l.startsWith("#")) continue;
-    const h = /^\[([^\]]+)\]$/.exec(l);
-    if (h) {
-      section = h[1].trim();
-      continue;
-    }
-    const kv = /^([\w.-]+)\s*=\s*"([^"]*)"$/.exec(l);
-    if (!kv) continue;
-    const [, k, v] = kv;
-    if (section === null) {
-      if (k === "model") out.model = v;
-      if (k === "model_provider") out.provider = v;
-      continue;
-    }
-    const p = /^model_providers\.("?)([\w.-]+)\1$/.exec(section);
-    if (!p || !["base_url", "env_key", "name"].includes(k)) continue;
-    out.providers[p[2]] = { ...out.providers[p[2]], [k]: v };
-  }
-  return out;
+  const c = readCodexSetupText(text);
+  return { ...(c.model ? { model: c.model } : {}), ...(c.provider ? { provider: c.provider } : {}), providers: c.providers };
 }
 
 const getIds = async (f: Fetch, url: string, headers: Record<string, string>): Promise<string[]> => {

@@ -22,6 +22,9 @@ import { TRIAGE_TOOLS, triageCommand } from "./triage.ts";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "kitchen-inbox-"));
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
+// ADR 0041: hermetic: lanes read no Claude settings or codex config.toml of the person running the tests.
+process.env.CLAUDE_CONFIG_DIR = fs.mkdtempSync(path.join(root, "claude-"));
+process.env.CODEX_HOME = fs.mkdtempSync(path.join(root, "codex-"));
 let n = 0;
 const repo = () => {
   const r = path.join(root, `r${++n}`);
@@ -394,4 +397,11 @@ test("triage reads and runs commands, never edits or starts a subagent: refused,
   assert.ok(!own.some((a) => ["--setting-sources", "--strict-mcp-config", "--disable-slash-commands"].includes(a)));
   assert.equal(own[own.indexOf("--tools") + 1], TRIAGE_TOOLS.join(","));
   assert.deepEqual(argv[argv.indexOf("--disallowedTools") + 1].split(","), ["Agent", "Task", "Edit", "MultiEdit", "Write", "NotebookEdit"]);
+  // ADR 0041: the person's sign-in helpers come back through --settings, followed by a flag; their env never in argv.
+  const provider = { env: { ANTHROPIC_BASE_URL: "https://gw.corp" }, settings: { awsAuthRefresh: "aws sso login" } };
+  const signed = triageCommand(parseConfig("{}\n"), "go", { bin: "/opt/claude", provider });
+  assert.deepEqual(JSON.parse(signed[signed.indexOf("--settings") + 1]), { awsAuthRefresh: "aws sso login" });
+  assert.match(signed[signed.indexOf("--settings") + 2], /^--/);
+  assert.ok(!signed.join(" ").includes("gw.corp"));
+  assert.ok(!triageCommand(parseConfig("agent: { personal_setup: true }\n"), "go", { bin: "/opt/claude", provider }).includes("--settings"));
 });

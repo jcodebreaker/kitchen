@@ -6,6 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { claudeBin } from "../agents/find-bin.ts";
+import { type ClaudeProvider, claudeLaneEnv, readClaudeProvider } from "../agents/provider.ts";
 import { claudeScope, runAgentSession } from "../agents/session.ts";
 import { type Config, loadConfig, modelFor } from "../config.ts";
 import { git } from "../engine/git.ts";
@@ -35,8 +36,8 @@ const fence = (s: string) => {
 };
 const stampId = (d: Date) => `triage-${d.toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15)}`;
 
-/** Pure: the triage session's command (argv). */
-export function triageCommand(cfg: Config, prompt: string, o: { bin?: string } = {}): string[] {
+/** Pure: the triage session's command (argv). `provider`: the person's sign-in helpers come back (ADR 0041). */
+export function triageCommand(cfg: Config, prompt: string, o: { bin?: string; provider?: ClaudeProvider } = {}): string[] {
   const bin = cfg.agent.command ?? [o.bin ?? claudeBin()];
   return [
     ...bin,
@@ -46,7 +47,7 @@ export function triageCommand(cfg: Config, prompt: string, o: { bin?: string } =
     modelFor(cfg, "intake"),
     "--permission-mode",
     "acceptEdits",
-    ...claudeScope(TRIAGE_TOOLS, cfg.agent.personal_setup),
+    ...claudeScope(TRIAGE_TOOLS, cfg.agent.personal_setup, o.provider?.settings),
     "--allowedTools",
     TRIAGE_TOOLS.join(","),
     "--disallowedTools",
@@ -163,14 +164,16 @@ export async function triage(repo: string, o: { items: string[]; progress: (text
     "Write verdicts only with `kitchen inbox propose` and `kitchen inbox verdict`. Never edit files, build, commit, merge, close an issue or post anywhere.",
     "When you are done, reply with the one line your brief asks for.",
   ].join(" ");
-  const argv = triageCommand(cfg, prompt);
+  const provider = readClaudeProvider();
+  const argv = triageCommand(cfg, prompt, { provider });
   const key = `collect/${co?.id ?? now.toISOString()}`;
   appendLedger(repo, { job: "-", stage: "triage", round: 0, event: "triage", key: `${key}/start`, model: modelFor(cfg, "intake"), detail: { items: o.items } });
   const log = fs.createWriteStream(path.join(dir, "triage.jsonl"));
   // ADR 0029 §5: its own process group, ended after its final line.
   const r = await runAgentSession(argv, {
     cwd: co?.wt ?? repo,
-    env: scrubbedEnv(),
+    // ADR 0041: a clean session gets the person's settings `env`, where their provider lives.
+    env: scrubbedEnv(cfg.agent.personal_setup ? process.env : claudeLaneEnv(process.env, provider)),
     onStdout: (d) => log.write(d),
     onStderr: (d) => log.write(d),
     onLine: (line) => {

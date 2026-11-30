@@ -6,6 +6,7 @@
 // `kitchen init` runs the default report. `kitchen run`'s preflight refuses on a failing `requires`.
 import fs from "node:fs";
 import path from "node:path";
+import { type LaneSetup, providerWords, readLaneSetup } from "../agents/provider.ts";
 import { prepareOf, runShell } from "../checks/run-checks.ts";
 import { type Config, loadConfig } from "../config.ts";
 import { git, revParse } from "../engine/git.ts";
@@ -301,11 +302,20 @@ export function browserRow(cfg: Pick<Config, "browser">, probe?: Probe): Row {
   };
 }
 
-/** ADR 0039: whether lane sessions start clean or with the person's own setup. Said, never a failure. */
-export const lanesRow = (cfg: Pick<Config, "agent">): Row => ({
+/**
+ * ADR 0039: whether lane sessions start clean or with the person's own setup. ADR 0041: and the provider a clean lane
+ * keeps (key names only, never a value): from Kitchen's own env (`env`) or the person's settings. Said, never a failure.
+ */
+export const lanesRow = (
+  cfg: Pick<Config, "agent">,
+  setup: LaneSetup = readLaneSetup(process.env, cfg.agent.command),
+  env: NodeJS.ProcessEnv = process.env,
+): Row => ({
   what: "lanes",
   state: "set",
-  detail: cfg.agent.personal_setup ? "lanes load your personal setup (agent.personal_setup)" : "lanes start clean",
+  detail: cfg.agent.personal_setup
+    ? "lanes load your personal setup (agent.personal_setup)"
+    : `lanes start clean · ${providerWords(cfg.agent.tool, setup, env)}`,
 });
 
 /** Another doctor holds the repo's doctor lock. */

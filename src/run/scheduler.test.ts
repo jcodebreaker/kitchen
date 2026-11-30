@@ -6,6 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, test } from "vitest";
+import { type LaneSetup, NO_SETUP } from "../agents/provider.ts";
 import { loadConfig, parseConfig } from "../config.ts";
 import { finishing } from "../dashboard/data.ts";
 import * as control from "../engine/control.ts";
@@ -19,10 +20,13 @@ import { readLedger } from "../ledger/append.ts";
 import { tryFileLock } from "../lock.ts";
 import { landMap } from "../verify/where.ts";
 import { scrubbedEnv } from "./orchestrator.ts";
-import { apiErrorOf, apiLost, codexUsage, commitRoots, LANE_TOOLS, laneCommand, stamp, workLine } from "./scheduler.ts";
+import { apiErrorOf, apiLost, codexUsage, commitRoots, LANE_TOOLS, laneCommand, laneCommands, laneEnv, stamp, workLine } from "./scheduler.ts";
 
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "kitchen-sched-")));
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
+// ADR 0041: hermetic: lanes read no Claude settings or codex config.toml of the person running the tests.
+process.env.CLAUDE_CONFIG_DIR = fs.mkdtempSync(path.join(root, "claude-"));
+process.env.CODEX_HOME = fs.mkdtempSync(path.join(root, "codex-"));
 const CLI = path.resolve(import.meta.dirname, "..", "cli.ts");
 const quiet = () => {};
 const g = (dir: string, ...args: string[]) =>
@@ -182,12 +186,11 @@ test("lane commands: claude -p with the lane's model and tools (no Agent), codex
   const codex = laneCommand(
     parseConfig("agent: { tool: codex }\n"),
     { model: "gpt-5.4", prompt: "do it" },
-    { cwd: "/r/.worktrees/001-x", writable: ["/r/.kitchen/jobs/001-x", ...roots], bin: ["codex"] },
+    { cwd: "/r/.worktrees/001-x", writable: ["/r/.kitchen/jobs/001-x", ...roots], bin: ["codex"], envNames: ["PATH", "KITCHEN_JOB"] },
   );
   assert.deepEqual(codex, [
     "codex",
     "exec",
-    "--ignore-user-config",
     "--json",
     "-m",
     "gpt-5.4",
@@ -200,6 +203,20 @@ test("lane commands: claude -p with the lane's model and tools (no Agent), codex
     "features.multi_agent_v2=false",
     "-c",
     "features.enable_fanout=false",
+    "-c",
+    "sandbox_workspace_write.writable_roots=[]",
+    "-c",
+    "sandbox_workspace_write.network_access=false",
+    "-c",
+    'shell_environment_policy.inherit="all"',
+    "-c",
+    "shell_environment_policy.ignore_default_excludes=true",
+    "-c",
+    "shell_environment_policy.exclude=[]",
+    "-c",
+    "shell_environment_policy.experimental_use_profile=false",
+    "-c",
+    'shell_environment_policy.include_only=["KITCHEN_JOB","PATH"]',
     "-C",
     "/r/.worktrees/001-x",
     "--add-dir",
@@ -209,12 +226,78 @@ test("lane commands: claude -p with the lane's model and tools (no Agent), codex
   ]);
   assert.ok(!codex.some((a) => /dangerously|yolo/.test(a)));
   const qa = laneCommand(parseConfig("agent: { tool: codex }\n"), { model: "m", prompt: "p" }, { cwd: "/c", network: true, bin: ["codex"] });
-  assert.deepEqual(qa.slice(7, 11), ["workspace-write", "-c", "sandbox_workspace_write.network_access=true", "--skip-git-repo-check"]);
+  assert.ok(qa.includes("sandbox_workspace_write.network_access=true") && !qa.includes("sandbox_workspace_write.network_access=false"));
   assert.ok(!codex.includes("sandbox_workspace_write.network_access=true"), "a build lane has no network");
-  const own = laneCommand(parseConfig("agent: { tool: codex, personal_setup: true }\n"), { model: "m", prompt: "p" }, { cwd: "/c", bin: ["codex"] });
-  assert.ok(!own.includes("--ignore-user-config"), "personal_setup keeps the person's config.toml");
+  assert.ok(!codex.includes("--ignore-user-config"), "ADR 0041: the person's config.toml (provider, profile) stays");
   const e = scrubbedEnv({ GH_TOKEN: "g", GITHUB_TOKEN: "h", PATH: "/bin", ANTHROPIC_API_KEY: "k" });
   assert.deepEqual([e.GH_TOKEN, e.GITHUB_TOKEN, e.PATH, e.ANTHROPIC_API_KEY, e.KITCHEN_ORCHESTRATOR], [undefined, undefined, "/bin", "k", "1"]);
+});
+
+test("ADR 0041: a clean lane keeps the person's provider: claude's sign-in helpers and settings env, codex's config.toml with its servers off", () => {
+  const setup: LaneSetup = {
+    claude: { env: { ANTHROPIC_BASE_URL: "https://gw.corp", GH_TOKEN: "x" }, settings: { apiKeyHelper: "/bin/key" } },
+    codex: { mcp: ["codegraph", "a.b"], plugins: ["caveman@caveman"], profiles: ["work"], notify: true, provider: "corp", providers: {} },
+  };
+  const argv = laneCommand(parseConfig("{}\n"), { model: "opus", prompt: "do it" }, { cwd: "/c", bin: ["/opt/claude"], setup });
+  const at = argv.indexOf("--settings");
+  assert.deepEqual(JSON.parse(argv[at + 1]), { apiKeyHelper: "/bin/key" }, "only the sign-in helpers, never the env");
+  assert.ok(!argv.join(" ").includes("gw.corp"), "the env block is never on the command line");
+  assert.deepEqual(argv.slice(0, 3), ["/opt/claude", "-p", "do it"]);
+  assert.match(argv[at + 2], /^--/);
+  const e = laneEnv(parseConfig("{}\n"), setup, { PATH: "/bin" });
+  assert.deepEqual([e.ANTHROPIC_BASE_URL, e.PATH, e.GH_TOKEN], ["https://gw.corp", "/bin", undefined], "settings env fills in; tokens still scrubbed");
+  const guard = laneEnv(parseConfig("{}\n"), setup, { ANTHROPIC_BASE_URL: "http://127.0.0.1:9" });
+  assert.equal(guard.ANTHROPIC_BASE_URL, "http://127.0.0.1:9", "what Kitchen's own env sets wins over the settings");
+  assert.equal(
+    laneEnv(parseConfig("agent: { personal_setup: true }\n"), setup, { PATH: "/bin" }).ANTHROPIC_BASE_URL,
+    undefined,
+    "personal_setup: claude reads it itself",
+  );
+  assert.equal(laneEnv(parseConfig("agent: { tool: codex }\n"), setup, {}).ANTHROPIC_BASE_URL, undefined);
+  const personal = laneCommand(parseConfig("agent: { personal_setup: true }\n"), { model: "opus", prompt: "p" }, { cwd: "/c", bin: ["/opt/claude"], setup });
+  assert.ok(!personal.includes("--settings"));
+  assert.ok(
+    !laneCommand(parseConfig("{}\n"), { model: "opus", prompt: "p" }, { cwd: "/c", bin: ["/opt/claude"] }).includes("--settings"),
+    "no helpers: no --settings",
+  );
+  const codex = laneCommand(parseConfig("agent: { tool: codex }\n"), { model: "m", prompt: "p" }, { cwd: "/c", bin: ["codex"], setup, envNames: ["PATH"] });
+  const c = codex.indexOf('shell_environment_policy.include_only=["PATH"]') + 1;
+  assert.deepEqual(codex.slice(c, c + 8), [
+    "-c",
+    'profiles={"work"={features={multi_agent=false,multi_agent_v2=false,enable_fanout=false}}}',
+    "-c",
+    'mcp_servers={"codegraph"={enabled=false},"a.b"={enabled=false}}',
+    "-c",
+    'plugins={"caveman@caveman"={enabled=false}}',
+    "-c",
+    "notify=[]",
+  ]);
+  assert.deepEqual(codex.slice(-3), ["-C", "/c", "p"]);
+  const own = laneCommand(parseConfig("agent: { tool: codex, personal_setup: true }\n"), { model: "m", prompt: "p" }, { cwd: "/c", bin: ["codex"], setup });
+  assert.ok(!own.some((a) => a.startsWith("mcp_servers=") || a.startsWith("plugins=")), "personal_setup keeps them on");
+  // The safety pins hold for every codex lane, personal_setup too.
+  for (const pin of ["sandbox_workspace_write.writable_roots=[]", "sandbox_workspace_write.network_access=false", 'shell_environment_policy.inherit="all"'])
+    assert.ok(own.includes(pin), pin);
+  assert.ok(own.some((a) => a.startsWith("profiles=")));
+  const inc = own.find((a) => a.startsWith("shell_environment_policy.include_only="));
+  assert.ok(inc && !inc.includes("GH_TOKEN"), "the default names are the lane env's: scrubbed");
+  // agent.command with --ignore-user-config: nothing named from a file Codex doesn't read.
+  const ignored = laneCommand(
+    parseConfig("agent: { tool: codex }\n"),
+    { model: "m", prompt: "p" },
+    { cwd: "/c", bin: ["codex"], setup: { ...setup, codex: { ...setup.codex, ignored: true } } },
+  );
+  assert.ok(!ignored.some((a) => /^(mcp_servers|plugins|profiles)=/.test(a)));
+  assert.ok(ignored.includes("sandbox_workspace_write.writable_roots=[]"));
+});
+
+test("ADR 0041: --print says the sign-in helpers and the env names, never their values", () => {
+  const setup: LaneSetup = { claude: { env: {}, settings: { apiKeyHelper: "/secret/helper" } }, codex: { ...NO_SETUP.codex } };
+  const claude = laneCommands(parseConfig("{}\n"), undefined, setup).join("\n");
+  assert.ok(!claude.includes("/secret/helper") && claude.includes("--settings <sign-in helpers from your settings>"));
+  const codex = laneCommands(parseConfig("agent: { tool: codex }\n"), undefined, setup).join("\n");
+  assert.match(codex, /shell_environment_policy\.include_only=<the lane env's names>/);
+  assert.ok(!codex.includes('include_only=["'));
 });
 
 test("the dashboard says Finishing once a lane's session is over and before finish clears the lane", () => {

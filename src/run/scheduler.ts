@@ -5,6 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { claudeBin, codexBin } from "../agents/find-bin.ts";
+import { claudeLaneEnv, codexCleanArgs, codexPins, type LaneSetup, NO_SETUP, readLaneSetup } from "../agents/provider.ts";
 import { claudeScope, endGroup, finalLine, finalOk, runAgentSession } from "../agents/session.ts";
 import { type Config, LANE_ROLES, loadConfig, modelFor } from "../config.ts";
 import { git } from "../engine/git.ts";
@@ -44,8 +45,12 @@ export const toolBin = (cfg: Config): string[] => cfg.agent.command ?? [cfg.agen
 /**
  * Pure: one lane session's argv. Claude: headless, every tool allowed up front (a headless session can't ask), the
  * guard hooks of the repo's .claude/settings.json on every call; it starts in the repo (`cwd` unused). It starts clean
- * (ADR 0039): only the lane's tools, the repo's settings, no MCP servers, user plugins or skills; Codex skips the
- * person's config.toml (`--ignore-user-config`, sign-in still from CODEX_HOME). Unless agent.personal_setup.
+ * (ADR 0039): only the lane's tools, the repo's settings, no MCP servers, user plugins or skills. Unless
+ * agent.personal_setup. ADR 0041: it keeps the person's provider (`setup`, read by readLaneSetup): Claude, the sign-in
+ * helpers of their user settings (`--settings`; their `env` goes in the session's env, laneEnv); Codex keeps their
+ * config.toml (model_provider, profiles) with its MCP servers, plugins and notify turned off by `-c`; and on every
+ * codex lane, personal_setup too, `codexPins` hold the sandbox's writable roots and network, the shell env (only
+ * `envNames`, the lane env's names: default, laneEnv's) and every profile's subagent features.
  *
  * Codex: `exec --json` in the sandbox's workspace-write mode, rooted at the lane's checkout (`-C <cwd>`), plus each
  * `writable` dir as `--add-dir` ("Additional directories that should be writable alongside the primary workspace",
@@ -56,22 +61,24 @@ export const toolBin = (cfg: Config): string[] => cfg.agent.command ?? [cfg.agen
 export function laneCommand(
   cfg: Config,
   s: Pick<Started, "model" | "prompt">,
-  o: { cwd: string; writable?: string[]; network?: boolean; bin?: string[]; budget?: number },
+  o: { cwd: string; writable?: string[]; network?: boolean; bin?: string[]; budget?: number; setup?: LaneSetup; envNames?: string[] },
 ): string[] {
   const bin = o.bin ?? toolBin(cfg);
+  const setup = o.setup ?? NO_SETUP;
+  const envNames = o.envNames ?? Object.keys(laneEnv(cfg, setup));
   if (cfg.agent.tool === "codex")
     return [
       ...bin,
       "exec",
-      ...(cfg.agent.personal_setup ? [] : ["--ignore-user-config"]),
       "--json",
       "-m",
       s.model,
       "--sandbox",
       "workspace-write",
-      ...(o.network ? ["-c", "sandbox_workspace_write.network_access=true"] : []),
       "--skip-git-repo-check",
       ...CODEX_NO_SUBAGENTS,
+      ...codexPins(setup.codex, { network: !!o.network, envNames }),
+      ...(cfg.agent.personal_setup ? [] : codexCleanArgs(setup.codex)),
       "-C",
       o.cwd,
       ...(o.writable ?? []).flatMap((d) => ["--add-dir", d]),
@@ -85,7 +92,7 @@ export function laneCommand(
     s.model,
     "--permission-mode",
     "acceptEdits",
-    ...claudeScope(LANE_TOOLS, cfg.agent.personal_setup),
+    ...claudeScope(LANE_TOOLS, cfg.agent.personal_setup, setup.claude.settings),
     "--allowedTools",
     LANE_TOOLS.join(","),
     "--disallowedTools",
@@ -265,8 +272,11 @@ async function lane(repo: string, cfg: Config, s: Started, st: State, o: { grace
   // ADR 0030 §2: Codex runs in the lane's checkout; it writes the job folder, and a Build its commit's git paths.
   const codex = cfg.agent.tool === "codex";
   const writable = codex ? [dir, ...(s.lane === "build" ? await commitRootsOf(s.cwd, job.branch) : [])] : [];
-  const argv = laneCommand(cfg, s, { cwd: s.cwd, writable, network: APP_LANES.includes(s.lane), budget: o.reserve });
-  const env = scrubbedEnv();
+  const setup = readLaneSetup(process.env, cfg.agent.command);
+  const env = laneEnv(cfg, setup);
+  // KITCHEN_JOB joins at the spawn below: a codex lane's commands see it too.
+  const envNames = [...Object.keys(env), "KITCHEN_JOB"];
+  const argv = laneCommand(cfg, s, { cwd: s.cwd, writable, network: APP_LANES.includes(s.lane), budget: o.reserve, setup, envNames });
   const setSession = (f: (x: LaneSession | undefined) => LaneSession) =>
     updateJob(repo, job.id, (j) => {
       if (j.running && j.running.key === key) j.running.session = f(j.running.session);
@@ -546,14 +556,31 @@ export async function schedule(repo: string, o: { maxUsd?: number; graceMs?: num
   return st.failed ? 1 : 0;
 }
 
-/** For `--print`: each lane's command, the prompt left out. */
-export function laneCommands(cfg: Config, maxUsd?: number): string[] {
-  return LANE_ROLES.map(
-    (r) =>
-      `${r}: ${laneCommand(
-        cfg,
-        { model: modelFor(cfg, r), prompt: "<prompt>" },
-        { cwd: "<checkout>", writable: ["<job folder>", ...(r === "builder" ? ["<commit's git paths>"] : [])], network: r === "qa", budget: maxUsd },
-      ).join(" ")}`,
-  );
+/**
+ * Pure (ADR 0041): a lane session's env. A clean claude lane gets the `env` block of the person's user settings, where
+ * a provider lives (ANTHROPIC_BASE_URL, CLAUDE_CODE_USE_BEDROCK, …), for what Kitchen's own env leaves unset. Then the
+ * tokens a lane never gets are taken out, those too.
+ */
+export const laneEnv = (cfg: Pick<Config, "agent">, setup: LaneSetup, base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv =>
+  scrubbedEnv(cfg.agent.tool === "claude" && !cfg.agent.personal_setup ? claudeLaneEnv(base, setup.claude) : base);
+
+/**
+ * For `--print`: each lane's command, the prompt left out, and two values said, not shown: the sign-in helpers
+ * (commands of the person's) and the env names a codex lane's commands may see.
+ */
+export function laneCommands(cfg: Config, maxUsd?: number, setup: LaneSetup = readLaneSetup(process.env, cfg.agent.command)): string[] {
+  return LANE_ROLES.map((r) => {
+    const argv = laneCommand(
+      cfg,
+      { model: modelFor(cfg, r), prompt: "<prompt>" },
+      { cwd: "<checkout>", writable: ["<job folder>", ...(r === "builder" ? ["<commit's git paths>"] : [])], network: r === "qa", budget: maxUsd, setup },
+    ).map((a, i, all) =>
+      all[i - 1] === "--settings"
+        ? "<sign-in helpers from your settings>"
+        : a.startsWith("shell_environment_policy.include_only=")
+          ? "shell_environment_policy.include_only=<the lane env's names>"
+          : a,
+    );
+    return `${r}: ${argv.join(" ")}`;
+  });
 }
