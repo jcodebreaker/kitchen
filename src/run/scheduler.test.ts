@@ -14,11 +14,11 @@ import { beat, finish, laneBusy, next, readHeartbeat, start, worktreeConfigOf, w
 import { intakeFile } from "../engine/lanes.ts";
 import type { Job } from "../engine/machine.ts";
 import { ensureStaging } from "../engine/staging.ts";
-import { findJob, jobDirOf, listJobs, updateJob } from "../engine/store.ts";
+import { findJob, jobDirOf, listJobs, roundDir, updateJob } from "../engine/store.ts";
 import { readLedger } from "../ledger/append.ts";
 import { tryFileLock } from "../lock.ts";
 import { scrubbedEnv } from "./orchestrator.ts";
-import { codexUsage, commitRoots, LANE_TOOLS, laneCommand, laneWords, stamp, workLine } from "./scheduler.ts";
+import { apiErrorOf, apiLost, codexUsage, commitRoots, LANE_TOOLS, laneCommand, laneWords, stamp, workLine } from "./scheduler.ts";
 
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "kitchen-sched-")));
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -30,9 +30,16 @@ const g = (dir: string, ...args: string[]) =>
 /**
  * The stand-in agent: reads its lane, job, checkout and brief from the prompt Kitchen gives every lane, does the lane's
  * work, and ends with a result line. A job whose title says "slow" builds for $SLOW s; "linger" takes 1 s a lane; "freeze" never ends; "crash"
- * exits 3 having written nothing; "overbudget" stops at its budget cap; "inspect" is a check whose QA finds a high-severity problem; "nologin" fails as a signed-out tool does, before any work. $SEEN, when set, gets
+ * exits 3 having written nothing; "overbudget" stops at its budget cap; "inspect" is a check whose QA finds a high-severity problem; "nologin" fails as a signed-out tool does, before any work;
+ * "apidown" meets claude's API error at once, "apilost" after a tool call and an edit in its checkout, "buildlost" in its Build after
+ * an uncommitted edit to app.txt (ADR 0037). $SEEN, when set, gets
  * each session's working dir and argv (one file per lane).
  */
+/** ADR 0037: what claude -p wrote with the API unreachable (trimmed). */
+const API_ERROR_LINE =
+  '{"type":"assistant","message":{"model":"<synthetic>","role":"assistant","content":[{"type":"text","text":"API Error: Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED)"}]},"error":"server_error","is_api_error_message":true,"api_error":"connection_failed"}';
+const API_ERROR_RESULT =
+  '{"type":"result","subtype":"success","is_error":true,"terminal_reason":"api_error","api_error":"connection_failed","total_cost_usd":0,"num_turns":1,"result":"API Error: Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED)"}';
 const FAKE_AGENT = `#!/bin/sh
 [ "$1" = "--version" ] && { echo "9.9.9 (Claude Code)"; exit 0; }
 P="$2"
@@ -44,6 +51,14 @@ brief=$(printf %s "$P" | sed -n 's/.*read your brief, \\(.*\\.md\\), and follow.
 rd=$(dirname "$brief")
 jd=$(dirname "$(dirname "$rd")")
 [ -n "$SEEN" ] && { echo "PWD=$PWD"; for a in "$@"; do echo "$a"; done; } > "$SEEN-$lane-$(basename "$id")"
+case "$P" in *apidown*) echo '${API_ERROR_LINE}'; echo '${API_ERROR_RESULT}'; exit 1 ;; esac
+case "$P" in *apilost*)
+  echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"touch half-done"}}]}}'
+  [ -n "$cwd" ] && touch "$cwd/half-done"
+  echo '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":""}]}}'
+  echo '${API_ERROR_LINE}'; echo '${API_ERROR_RESULT}'; exit 1 ;;
+esac
+case "$P" in *buildlost*) [ "$lane" = build ] && { echo '{"type":"user","message":{"content":[]}}'; echo edited >> "$cwd/app.txt"; echo '${API_ERROR_LINE}'; echo '${API_ERROR_RESULT}'; exit 1; } ;; esac
 echo '{"type":"assistant","message":{"content":[{"type":"text","text":"'"$lane"' for '"$id"'"}]}}'
 case "$P" in *freeze*) sleep 600 ;; esac
 case "$P" in *crash*) exit 3 ;; esac
@@ -198,6 +213,53 @@ test("the dashboard says Finishing once a lane's session is over and before fini
     "the session crashed before Kitchen saw it end",
   );
   assert.equal(finishing({ running: null }, up), false);
+});
+
+test("stream lines: claude's API error message is not work; the API ending a session is told from claude and codex (ADR 0037)", () => {
+  assert.ok(!workLine(API_ERROR_LINE));
+  const overflow = JSON.stringify({ ...JSON.parse(API_ERROR_LINE), api_error: "message_over_context_limit", error: "invalid_request" });
+  assert.ok(workLine(overflow), "a job-caused API error is the job's: its session spends a try, never loops");
+  assert.equal(apiLost(API_ERROR_RESULT), "API Error: Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED)");
+  assert.equal(apiLost('{"type":"turn.failed","error":{"message":"stream disconnected before completion"}}'), "stream disconnected before completion");
+  assert.equal(apiLost(API_ERROR_LINE), null);
+  assert.equal(apiLost('{"type":"result","subtype":"success","is_error":true,"result":"Invalid API key"}'), null);
+  assert.equal(apiLost('{"type":"turn.completed","usage":{}}'), null);
+  assert.equal(apiLost("not json"), null);
+  // Only the API's or the account's causes: the result's own fields first, then the last API error message's.
+  const result = (f: string) => `{"type":"result","is_error":true,"terminal_reason":"api_error",${f}"result":"API Error: x"}`;
+  const before = (f: string) => apiErrorOf(`{"type":"assistant","message":{},"is_api_error_message":true,${f}}`);
+  assert.deepEqual(apiErrorOf(API_ERROR_LINE), { api_error: "connection_failed", error: "server_error", api_error_status: undefined });
+  assert.equal(apiErrorOf('{"type":"assistant","message":{}}'), null);
+  assert.equal(apiLost(result(""), before('"error":"overloaded"')), "API Error: x");
+  assert.equal(apiLost(result('"api_error_status":503,'), null), "API Error: x");
+  assert.equal(apiLost(result('"api_error_status":429,'), null), "API Error: x");
+  assert.equal(apiLost(result('"api_error":"usage_limit_reached",'), before('"error":"rate_limit"')), "API Error: x");
+  assert.equal(apiLost(result(""), before('"error":"authentication_failed","api_error_status":401')), "API Error: x");
+  // The job's own: the context overflowed, a bad request, a kind Kitchen doesn't know. They spend a try.
+  assert.equal(
+    apiLost(
+      result('"api_error":"message_over_context_limit","api_error_status":400,'),
+      before('"error":"invalid_request","api_error":"message_over_context_limit"'),
+    ),
+    null,
+  );
+  assert.equal(apiLost(result('"api_error":"autocompact_thrashing",'), before('"error":"server_error","api_error":"autocompact_thrashing"')), null);
+  assert.equal(apiLost(result('"api_error_status":400,'), before('"error":"invalid_request"')), null);
+  assert.equal(apiLost(result(""), null), null);
+  for (const m of [
+    "Connection failed: error sending request",
+    "unexpected status 502 Bad Gateway: oops",
+    "You've hit your usage limit.",
+    "exceeded retry limit, last status: 429",
+  ])
+    assert.equal(apiLost(JSON.stringify({ type: "turn.failed", error: { message: m } })), m);
+  for (const m of [
+    "Codex ran out of room in the model's context window. Start a new thread or clear earlier history before retrying.",
+    "unexpected status 400 Bad Request: no",
+    "sandbox error: denied",
+    "turn failed",
+  ])
+    assert.equal(apiLost(JSON.stringify({ type: "turn.failed", error: { message: m } })), null);
 });
 
 test("stream lines: work, codex's tokens", () => {
@@ -467,6 +529,57 @@ test("a tool that fails before any work (signed out) stops the run: no job burns
     assert.equal(j.stage, "intake");
     assert.equal(j.tries ?? 0, 0);
   }
+});
+
+for (const [title, what] of [
+  ["apilost one", "after a tool call"],
+  ["apidown one", "before any work"],
+] as const)
+  test(`a session the API ended ${what} spends no try: the lane stays open, unfinished, and the run stops (ADR 0037)`, { timeout: 60_000 }, async () => {
+    // Both intakes start in one wave; the other one's build is what must not start.
+    const r = await repo([title, "linger two"]);
+    const run = kitchenRun(r);
+    assert.equal(await run.done, 1, run.lines.join("\n"));
+    at(
+      run.lines,
+      /^kitchen run: (\d{3}-api\w+-\w+) intake: lost the API \(API Error: Connection refused — a firewall or proxy may be blocking it \(ECONNREFUSED\)\)\. Nothing more started; \1 stays in intake, the next run starts it again\.$/,
+    );
+    assert.ok(!run.lines.some((l) => / {2}refused: |not started|needs-human|before doing anything|crashed|build agent started/.test(l)), run.lines.join("\n"));
+    const j = listJobs(r).find((x) => x.id.includes("api"));
+    assert.ok(j?.running, "the lane stays open");
+    assert.equal(j.stage, "intake");
+    assert.equal(j.tries ?? 0, 0);
+    assert.ok(!j.running.session?.ended, "the session isn't marked finished");
+  });
+
+test("a Build that lost the API with an uncommitted edit starts again after staging moved on that file: its edit stays, unmerged (ADR 0037)", {
+  timeout: 90_000,
+}, async () => {
+  const r = await repo(["buildlost one"]);
+  const first = kitchenRun(r);
+  assert.equal(await first.done, 1, first.lines.join("\n"));
+  at(first.lines, /^kitchen run: \S+ build: lost the API \(/);
+  const job = listJobs(r)[0];
+  const wt = job.worktree ?? "";
+  assert.match(fs.readFileSync(path.join(wt, "app.txt"), "utf8"), /edited/);
+  // Staging moves on the file the edit touched.
+  const side = path.join(root, `side-${n}`);
+  g(r, "worktree", "add", "-q", side, loadConfig(r).staging.branch);
+  fs.writeFileSync(path.join(side, "app.txt"), "two\n");
+  g(side, "commit", "-qam", "staging moves");
+  g(r, "worktree", "remove", "--force", side);
+  const again = kitchenRun(r);
+  assert.equal(await again.done, 1, again.lines.join("\n"));
+  at(again.lines, /^wave: \S+ build \(restart\)/);
+  at(again.lines, /^kitchen run: \S+ build: lost the API \(/);
+  assert.ok(!again.lines.some((l) => /job start .* failed|could not merge/.test(l)), again.lines.join("\n"));
+  assert.match(fs.readFileSync(path.join(wt, "app.txt"), "utf8"), /edited/);
+  const briefs = fs.readdirSync(roundDir(jobDirOf(r, job.id), job.round)).filter((f) => f.startsWith("brief-build"));
+  assert.ok(
+    briefs.some((f) => /not merged in this time/.test(fs.readFileSync(path.join(roundDir(jobDirOf(r, job.id), job.round), f), "utf8"))),
+    briefs.join(", "),
+  );
+  assert.equal(findJob(r, job.id).tries ?? 0, 0);
 });
 
 test("two runs started together: one works the queue, the other says it is already running", { timeout: 60_000 }, async () => {

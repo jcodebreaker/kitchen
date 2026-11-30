@@ -13,6 +13,7 @@ import type { Job, Lane, LaneSession } from "../engine/machine.ts";
 import { findJob, jobDirOf, listJobs, roundDir, updateJob } from "../engine/store.ts";
 import { appendLedger } from "../ledger/append.ts";
 import { processStart, unconfirmed } from "../lock.ts";
+import { appDown } from "../qa/app.ts";
 import { type Out, scrubbedEnv, sessionCost } from "./orchestrator.ts";
 
 /** A lane's tools: the orchestrator's, less Agent and Task (one agent per lane; it never starts another). */
@@ -139,14 +140,77 @@ export function laneWords(line: string): string | null {
   return null;
 }
 
-/** Pure: the agent did something (a message or a tool call): claude's assistant/user turns, codex's items. */
+/**
+ * Pure: the agent did something (a message or a tool call): claude's assistant/user turns, codex's items. ADR 0037:
+ * claude's synthetic API error message is not work.
+ */
 export function workLine(line: string): boolean {
   try {
-    const t = (JSON.parse(line) as { type?: unknown }).type;
-    return t === "assistant" || t === "user" || t === "item.started" || t === "item.completed";
+    const e = JSON.parse(line) as ApiError & { type?: unknown; is_api_error_message?: unknown };
+    // ADR 0037 §1: an API error message whose cause is the API's or the account's is not work; one that is the job's
+    // (a context that overflows) is, so its session takes the normal path and spends a try rather than looping.
+    if (e.type === "assistant" && e.is_api_error_message === true) return !claudeLost(e);
+    return e.type === "assistant" || e.type === "user" || e.type === "item.started" || e.type === "item.completed";
   } catch {
     return false;
   }
+}
+
+/** ADR 0037: what claude says of an API error (on its error message and its result line). */
+export type ApiError = { api_error?: unknown; error?: unknown; api_error_status?: unknown };
+
+/** Pure, ADR 0037: claude's API error message's typed fields, or null for any other line. */
+export function apiErrorOf(line: string): ApiError | null {
+  try {
+    const e = JSON.parse(line) as ApiError & { type?: unknown; is_api_error_message?: unknown };
+    if (e.type === "assistant" && e.is_api_error_message === true) return { api_error: e.api_error, error: e.error, api_error_status: e.api_error_status };
+  } catch {}
+  return null;
+}
+
+// ADR 0037: the causes that are the API's or the account's, never the job's. Anything else spends a try as before.
+// Claude's typed kinds (`api_error`) and error classes (`error`), as its stream-json schema names them.
+const CLAUDE_LOST_KINDS = new Set(["connection_failed", "stream_idle_timeout", "computer_slept", "no_response", "network_edge_blocked", "usage_limit_reached"]);
+const CLAUDE_LOST_ERRORS = new Set(["overloaded", "server_error", "rate_limit", "authentication_failed", "billing_error"]);
+// Codex exec's JSONL drops the error's code: the starts of codex-rs/protocol/src/error.rs's Display strings.
+const CODEX_LOST = [
+  "stream disconnected before completion", // CodexErr::Stream
+  "Connection failed:", // ConnectionFailedError
+  "Error while reading the server response", // ResponseStreamFailed
+  "exceeded retry limit", // RetryLimitReachedError
+  "request timed out", // CodexErr::RequestTimeout
+  "We're currently experiencing high demand", // CodexErr::InternalServerError
+  "Selected model is at capacity", // CodexErr::ServerOverloaded
+  "unexpected status 5", // UnexpectedResponseError, a 5xx
+  "unexpected status 429", // UnexpectedResponseError, too many requests
+  "You've hit your usage limit", // UsageLimitReachedError
+  "Quota exceeded.", // CodexErr::QuotaExceeded
+];
+
+/** Pure, ADR 0037: a typed kind decides alone (an unknown kind is the job's); without one, the class or HTTP status. */
+function claudeLost(e: ApiError): boolean {
+  if (typeof e.api_error === "string") return CLAUDE_LOST_KINDS.has(e.api_error);
+  const status = typeof e.api_error_status === "number" ? e.api_error_status : 0;
+  return CLAUDE_LOST_ERRORS.has(String(e.error)) || status === 429 || status >= 500;
+}
+
+/**
+ * Pure, ADR 0037: the API ended the session for a cause that isn't the job's (the network, the service, the
+ * account): its words, or null. Claude: a result with `terminal_reason: "api_error"`, read from its own fields, then
+ * from the last API error message's (`before`). Codex: a `turn.failed` whose message is one of CODEX_LOST.
+ */
+export function apiLost(line: string, before: ApiError | null = null): string | null {
+  try {
+    const e = JSON.parse(line) as ApiError & { type?: unknown; terminal_reason?: unknown; result?: unknown; error?: unknown };
+    if (e.type === "result" && e.terminal_reason === "api_error") {
+      const b = before ?? {};
+      const f = { api_error: e.api_error ?? b.api_error, error: b.error, api_error_status: e.api_error_status ?? b.api_error_status };
+      return claudeLost(f) ? (typeof e.result === "string" && e.result) || "api_error" : null;
+    }
+    const m = e.type === "turn.failed" ? (e.error as { message?: unknown } | undefined)?.message : undefined;
+    if (typeof m === "string" && CODEX_LOST.some((p) => m.startsWith(p))) return m;
+  } catch {}
+  return null;
 }
 
 /** Pure: codex exec's token usage on a `turn.completed` line (it reports tokens, not dollars), or null. */
@@ -227,6 +291,8 @@ async function lane(repo: string, cfg: Config, s: Started, st: State, o: { grace
     let final = false;
     let ok = false;
     let worked = false;
+    let lost: string | null = null;
+    let apiErr: ApiError | null = null;
     let stderr = "";
     const tokens: Record<string, number> = {};
     const r = await runAgentSession(argv, {
@@ -254,6 +320,8 @@ async function lane(repo: string, cfg: Config, s: Started, st: State, o: { grace
         act?.write(`${stamp(l)}\n`);
         words = laneWords(l) ?? words;
         worked ||= workLine(l);
+        apiErr = apiErrorOf(l) ?? apiErr;
+        lost = apiLost(l, apiErr) ?? lost;
         if (finalLine(l)) {
           final = true;
           ok = finalOk(l);
@@ -295,11 +363,22 @@ async function lane(repo: string, cfg: Config, s: Started, st: State, o: { grace
       out(`${job.id}  ${s.lane} agent reached its share of the budget: the lane stays open (a run with more budget starts it again); nothing new starts`);
       return;
     }
+    // ADR 0037: the API ended the session, whatever it did before: not the agent's doing. The lane stays open (its
+    // checkout as it is), no try is spent, and nothing more starts. ADR 0029: its app doesn't outlive the session.
+    if (lost !== null) {
+      st.failed = true;
+      await appDown(repo, job.id).catch(() => {});
+      out(
+        `kitchen run: ${job.id} ${s.lane}: lost the API (${lastOf(lost).slice(0, 300)}). Nothing more started; ${job.id} stays in ${s.lane}, the next run starts it again.`,
+      );
+      return;
+    }
     // ADR 0030 §1: the tool itself failed (not logged in, a rate limit, a model it doesn't know, no network): the
     // agent did nothing, so the lane isn't the agent's to fail. It stays open, and the run stops before every other
     // job's lane burns its tries the same way.
     if (!worked && (r.code !== 0 || (final && !ok))) {
       st.failed = true;
+      await appDown(repo, job.id).catch(() => {});
       const why = lastOf(words ?? "") || lastOf(stderr) || `exit ${r.code}`;
       out(
         `kitchen run: ${job.id} ${s.lane}: ${argv[0].split("/").pop()} ended before doing anything: ${why.slice(0, 300)}. Nothing more started; ${job.id} stays in ${s.lane}.`,

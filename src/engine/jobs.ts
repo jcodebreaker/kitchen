@@ -555,6 +555,8 @@ function targetMoved(s: string, c: CatchUp): string {
     return `## ${s} moved\n\nKitchen merged ${s} (${c.tip.slice(0, 12)}) into your branch: other jobs' changes are in. Build on them; don't undo them.\n`;
   if (c.merged === "conflict")
     return `## ${s} moved: resolve the merge first\n\nKitchen started merging ${s} (${c.tip.slice(0, 12)}) into your branch and it conflicts in ${c.conflicts.join(", ") || "some files"}. Before anything else, resolve every conflict so both changes work (other jobs' changes stay), then \`git add\` the files and \`git commit --no-edit\` to conclude the merge. Never abort it: Kitchen refuses a branch without ${s}'s tip.\n`;
+  if (c.merged === "skipped")
+    return `## ${s} moved: not merged in this time\n\nThe last session here was cut off and left changes in this checkout that ${s}'s tip (${c.tip.slice(0, 12)}) would overwrite, so Kitchen didn't merge it. Carry on from those changes; the merge check brings ${s} in later.\n`;
   return "";
 }
 
@@ -743,7 +745,7 @@ export async function start(
     // A later round (QA or review sent it back, or the merge conflicted): rebuild on the target as it is now.
     if (job.base) {
       caught = await catchUpWithTarget(repo, cfg, wt, job);
-      if (caught && caught.merged !== "already") base = caught.tip;
+      if (caught && caught.merged !== "already" && caught.merged !== "skipped") base = caught.tip;
     }
   } else if (lane === "regress") {
     const d = job.drive;
