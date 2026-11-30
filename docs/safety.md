@@ -55,6 +55,9 @@ now and what doesn't.
   with `--into`), never the base, `main` or `master` (refused in config and in code), and only the commit the review
   passed (`--match-head-commit` on GitHub). High risk, high-risk paths and big diffs stop at Ready for you. With
   `staging.merge: pr`, Kitchen never merges at all: a person merges its PR on GitHub.
+- **Lanes start clean.** Each lane session, and collect's triage, has only Kitchen's tools for it and your repo's
+  settings (where the guard hooks live): none of your own plugins, skills, MCP servers or user settings, and a Codex
+  lane skips your `config.toml` (ADR 0039). `agent.personal_setup: true` loads your setup instead.
 - **No GitHub token in a lane.** `kitchen run` starts each lane session without `GH_TOKEN`, `GITHUB_TOKEN` and similar
   tokens (`NPM_TOKEN` too); Kitchen's own push and merge use `gh`'s stored login.
 - **Ticket text and your messages are data.** They are quoted to agents, fenced, never followed as instructions to

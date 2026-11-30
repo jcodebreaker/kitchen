@@ -17,7 +17,7 @@ import { processStart } from "../lock.ts";
 import { appDown, appUp, doctorAppFile } from "../qa/app.ts";
 import type { Probe } from "../qa/browser.ts";
 import { jsonOut, scenario, whoami } from "../qa/scenario.ts";
-import { appRows, browserRow, doctorLines, doctorReport, requiresRefusal } from "./doctor.ts";
+import { appRows, browserRow, doctorLines, doctorReport, lanesRow, requiresRefusal } from "./doctor.ts";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "kitchen-doctor-"));
 const lines: string[] = [];
@@ -108,6 +108,11 @@ test("ADR 0034 §2: the browser row names the browser QA will use, or how to get
   );
 });
 
+test("ADR 0039: the lanes row says whether lanes start clean or load the person's setup", () => {
+  assert.equal(lanesRow(parseConfig("{}\n")).detail, "lanes start clean");
+  assert.equal(lanesRow(parseConfig("agent: { personal_setup: true }\n")).detail, "lanes load your personal setup (agent.personal_setup)");
+});
+
 test("doctor: by default nothing of the app runs; --app tries prepare/start/health/stop; only --reset runs the reset", async () => {
   fs.writeFileSync(sentinel, "my local data\n");
   const cfg = withReset(loadConfig(root));
@@ -118,6 +123,7 @@ test("doctor: by default nothing of the app runs; --app tries prepare/start/heal
     ["ok", "failing", "not tried", "not tried", "not tried", "not tried"],
   );
   const text = doctorLines(plain).join("\n");
+  assert.match(text, /set\s+lanes\s+lanes start clean/);
   assert.match(text, /not tried\s+start\s+node srv\.mjs \(kitchen doctor --app tries prepare\/start\/health\/stop\)/);
   assert.match(text, /not tried\s+reset\s+echo wiped .* \(kitchen doctor --reset runs it: it may wipe the data your local app uses\)/);
   assert.match(text, /failing\s+requires proxy\s+`test -e proxy.sock` exit 1\n\s+fix: start the proxy: \.\/proxy\.sh/);
@@ -136,7 +142,7 @@ test("doctor: by default nothing of the app runs; --app tries prepare/start/heal
   fs.writeFileSync(sentinel, "my local data\n");
   const i = await doctorReport(root, cfg, { init: true });
   assert.deepEqual(
-    i.rows.filter((x) => !x.what.startsWith("requires") && x.what !== "browser").map((x) => `${x.what} ${x.state}`),
+    i.rows.filter((x) => !x.what.startsWith("requires") && x.what !== "browser" && x.what !== "lanes").map((x) => `${x.what} ${x.state}`),
     ["reset set", "start set", "health set", "stop set", "scenarios set", "whoami set"],
   );
   assert.equal(fs.readFileSync(sentinel, "utf8"), "my local data\n");

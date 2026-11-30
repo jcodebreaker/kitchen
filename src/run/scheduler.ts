@@ -5,7 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { claudeBin, codexBin } from "../agents/find-bin.ts";
-import { endGroup, finalLine, finalOk, runAgentSession } from "../agents/session.ts";
+import { claudeScope, endGroup, finalLine, finalOk, runAgentSession } from "../agents/session.ts";
 import { type Config, LANE_ROLES, loadConfig, modelFor } from "../config.ts";
 import { git } from "../engine/git.ts";
 import { finish, next, type Started, start } from "../engine/jobs.ts";
@@ -17,8 +17,11 @@ import { processStart, unconfirmed } from "../lock.ts";
 import { appDown } from "../qa/app.ts";
 import { type Out, scrubbedEnv, sessionCost } from "./orchestrator.ts";
 
-/** A lane's tools: the orchestrator's, less Agent and Task (one agent per lane; it never starts another). */
-export const LANE_TOOLS = ["Bash", "Read", "Edit", "MultiEdit", "Write", "Glob", "Grep", "Skill", "TodoWrite", "NotebookEdit"];
+/**
+ * A lane's tools, the only ones its session has (ADR 0039, `--tools`): no Agent or Task (one agent per lane; it never
+ * starts another), no Skill (a role's skills are quoted into its brief, ADR 0014, and the verify skill is read as files).
+ */
+export const LANE_TOOLS = ["Bash", "Read", "Edit", "Write", "Glob", "Grep", "NotebookEdit"];
 /** Refused outright: --allowedTools only pre-approves, so leaving Agent and Task out of it doesn't take them away. */
 export const LANE_DENIED_TOOLS = ["Agent", "Task"];
 /**
@@ -40,7 +43,9 @@ export const toolBin = (cfg: Config): string[] => cfg.agent.command ?? [cfg.agen
 
 /**
  * Pure: one lane session's argv. Claude: headless, every tool allowed up front (a headless session can't ask), the
- * guard hooks of the repo's .claude/settings.json on every call; it starts in the repo (`cwd` unused).
+ * guard hooks of the repo's .claude/settings.json on every call; it starts in the repo (`cwd` unused). It starts clean
+ * (ADR 0039): only the lane's tools, the repo's settings, no MCP servers, user plugins or skills; Codex skips the
+ * person's config.toml (`--ignore-user-config`, sign-in still from CODEX_HOME). Unless agent.personal_setup.
  *
  * Codex: `exec --json` in the sandbox's workspace-write mode, rooted at the lane's checkout (`-C <cwd>`), plus each
  * `writable` dir as `--add-dir` ("Additional directories that should be writable alongside the primary workspace",
@@ -58,6 +63,7 @@ export function laneCommand(
     return [
       ...bin,
       "exec",
+      ...(cfg.agent.personal_setup ? [] : ["--ignore-user-config"]),
       "--json",
       "-m",
       s.model,
@@ -79,6 +85,7 @@ export function laneCommand(
     s.model,
     "--permission-mode",
     "acceptEdits",
+    ...claudeScope(LANE_TOOLS, cfg.agent.personal_setup),
     "--allowedTools",
     LANE_TOOLS.join(","),
     "--disallowedTools",

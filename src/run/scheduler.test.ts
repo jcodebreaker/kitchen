@@ -156,7 +156,21 @@ test("lane commands: claude -p with the lane's model and tools (no Agent), codex
   const argv = laneCommand(cfg, { model: "opus", prompt: "do it" }, { cwd: "/r/.worktrees/001-x", bin: ["/opt/claude"], budget: 3.5 });
   assert.deepEqual(argv.slice(0, 5), ["/opt/claude", "-p", "do it", "--model", "opus"]);
   assert.equal(argv[argv.indexOf("--allowedTools") + 1], LANE_TOOLS.join(","));
-  assert.ok(!LANE_TOOLS.includes("Agent") && !LANE_TOOLS.includes("Task"));
+  assert.ok(!LANE_TOOLS.some((t) => ["Agent", "Task", "Skill"].includes(t)));
+  // ADR 0039: only the lane's tools, the repo's settings, no MCP servers, plugins or skills. Each variadic flag is
+  // followed by a flag, never by the prompt.
+  assert.deepEqual(argv.slice(7, 13), [
+    "--tools",
+    LANE_TOOLS.join(","),
+    "--setting-sources",
+    "project,local",
+    "--strict-mcp-config",
+    "--disable-slash-commands",
+  ]);
+  for (const f of ["--tools", "--setting-sources", "--allowedTools", "--disallowedTools"]) assert.match(argv[argv.indexOf(f) + 2], /^--/, f);
+  const personal = laneCommand(parseConfig("agent: { personal_setup: true }\n"), { model: "opus", prompt: "do it" }, { cwd: "/c", bin: ["/opt/claude"] });
+  assert.ok(!personal.some((a) => ["--setting-sources", "--strict-mcp-config", "--disable-slash-commands"].includes(a)));
+  assert.equal(personal[personal.indexOf("--tools") + 1], LANE_TOOLS.join(","), "personal_setup keeps the lane's tools");
   assert.equal(argv[argv.indexOf("--disallowedTools") + 1], "Agent,Task", "a lane never starts a subagent: refused, not just unapproved");
   assert.deepEqual(argv.slice(-2), ["--max-budget-usd", "3.50"]);
   assert.ok(argv.includes("stream-json"));
@@ -172,6 +186,7 @@ test("lane commands: claude -p with the lane's model and tools (no Agent), codex
   assert.deepEqual(codex, [
     "codex",
     "exec",
+    "--ignore-user-config",
     "--json",
     "-m",
     "gpt-5.4",
@@ -193,8 +208,10 @@ test("lane commands: claude -p with the lane's model and tools (no Agent), codex
   ]);
   assert.ok(!codex.some((a) => /dangerously|yolo/.test(a)));
   const qa = laneCommand(parseConfig("agent: { tool: codex }\n"), { model: "m", prompt: "p" }, { cwd: "/c", network: true, bin: ["codex"] });
-  assert.deepEqual(qa.slice(6, 10), ["workspace-write", "-c", "sandbox_workspace_write.network_access=true", "--skip-git-repo-check"]);
+  assert.deepEqual(qa.slice(7, 11), ["workspace-write", "-c", "sandbox_workspace_write.network_access=true", "--skip-git-repo-check"]);
   assert.ok(!codex.includes("sandbox_workspace_write.network_access=true"), "a build lane has no network");
+  const own = laneCommand(parseConfig("agent: { tool: codex, personal_setup: true }\n"), { model: "m", prompt: "p" }, { cwd: "/c", bin: ["codex"] });
+  assert.ok(!own.includes("--ignore-user-config"), "personal_setup keeps the person's config.toml");
   const e = scrubbedEnv({ GH_TOKEN: "g", GITHUB_TOKEN: "h", PATH: "/bin", ANTHROPIC_API_KEY: "k" });
   assert.deepEqual([e.GH_TOKEN, e.GITHUB_TOKEN, e.PATH, e.ANTHROPIC_API_KEY, e.KITCHEN_ORCHESTRATOR], [undefined, undefined, "/bin", "k", "1"]);
 });

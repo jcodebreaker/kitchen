@@ -301,11 +301,18 @@ export function browserRow(cfg: Pick<Config, "browser">, probe?: Probe): Row {
   };
 }
 
+/** ADR 0039: whether lane sessions start clean or with the person's own setup. Said, never a failure. */
+export const lanesRow = (cfg: Pick<Config, "agent">): Row => ({
+  what: "lanes",
+  state: "set",
+  detail: cfg.agent.personal_setup ? "lanes load your personal setup (agent.personal_setup)" : "lanes start clean",
+});
+
 /** Another doctor holds the repo's doctor lock. */
 export class DoctorBusy extends Error {}
 
 /**
- * The whole report: requires, the browser QA uses, then the app: as kitchen.yaml sets it (`app` false: `init` for
+ * The whole report: requires, the browser QA uses, how lanes start, then the app: as kitchen.yaml sets it (`app` false: `init` for
  * init's wording), or tried (`app`, `reset`). One doctor at a time per repo: a second one is refused at once.
  */
 export async function doctorReport(
@@ -340,7 +347,7 @@ export async function doctorReport(
           await stopDoctorLeftover(repo);
           const req = await requiresRows(repo, cfg, log, ctl);
           const app = o.app || o.reset ? await appRows(repo, cfg, log, { reset: o.reset, ctl }) : staticRows(cfg, { doctor: !o.init });
-          return { rows: [...req, browserRow(cfg), ...app], log };
+          return { rows: [...req, browserRow(cfg), lanesRow(cfg), ...app], log };
         } finally {
           process.off("SIGINT", onSignal);
           process.off("SIGTERM", onSignal);

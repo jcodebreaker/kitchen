@@ -64,6 +64,7 @@ verify: { skill: verify-library, map: repo }
 | `agent.command` | `claude` (or `codex`) found on PATH | an argv list that replaces the binary `kitchen run` starts for each lane (and collect's triage), e.g. `["/opt/tools/claude"]` |
 | `agent.models` | Claude: opus / sonnet / haiku; Codex: gpt-5.6-terra / gpt-5.6-terra / gpt-5.6-luna | what `strong` / `medium` / `cheap` mean for the tool `agent.tool` names |
 | `agent.max_usd` | none | `kitchen run`'s budget (`--max-usd` overrides it): nothing new starts once its lane sessions spent it; each Claude lane gets a share of what is left as `--max-budget-usd`. Codex reports tokens, not dollars, so no cap applies to a Codex lane |
+| `agent.personal_setup` | false | `true`: lane sessions and collect's triage load your own setup (user settings, plugins, skills, MCP servers; Codex's `config.toml`), e.g. when your sign-in or API endpoint lives there. Off, they start clean: the repo's settings and Kitchen's tools only (ADR 0039). `kitchen doctor` says which |
 | `skills.enabled` | true | false: every lane on its role prompt alone |
 | `skills.host` | `agent.tool` | `claude` or `codex`: where Kitchen looks for installed role skills, when it differs from the agent tool |
 | `skills.use_installed` | [] | skills Kitchen ships that it should take from your own install instead |

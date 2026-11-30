@@ -139,6 +139,11 @@ export const ConfigSchema = z
         models: z.object({ strong: z.string(), medium: z.string(), cheap: z.string() }).partial().strict().default({}),
         /** `kitchen run`: the headless session's spend cap (claude --max-budget-usd). */
         max_usd: z.number().positive().optional(),
+        /**
+         * ADR 0039: lane and triage sessions load the person's own setup (user settings, plugins, skills, MCP servers;
+         * Codex's config.toml). Off: they start clean, with the repo's settings and Kitchen's tools only.
+         */
+        personal_setup: z.boolean().default(false),
       })
       .strict()
       .prefault({}),

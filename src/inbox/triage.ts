@@ -6,7 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { claudeBin } from "../agents/find-bin.ts";
-import { runAgentSession } from "../agents/session.ts";
+import { claudeScope, runAgentSession } from "../agents/session.ts";
 import { type Config, loadConfig, modelFor } from "../config.ts";
 import { git } from "../engine/git.ts";
 import { stagingTip } from "../engine/staging.ts";
@@ -23,8 +23,8 @@ import type { Out } from "./collect.ts";
 import { type Item, listItems, listProposals } from "./store.ts";
 
 const ROLES = path.resolve(import.meta.dirname, "..", "..", "roles");
-/** What the triage session may use: reading, the shell (kitchen inbox, kitchen qa, git, gh to read). No edits, no agents. */
-export const TRIAGE_TOOLS = ["Bash", "Read", "Glob", "Grep", "Skill", "TodoWrite"];
+/** All the triage session has (ADR 0039): reading, the shell (kitchen inbox, kitchen qa, git, gh to read). No edits, no agents. */
+export const TRIAGE_TOOLS = ["Bash", "Read", "Glob", "Grep"];
 /** Refused outright: --allowedTools only pre-approves, and acceptEdits lets edits through without asking. */
 export const TRIAGE_DENIED_TOOLS = ["Agent", "Task", "Edit", "MultiEdit", "Write", "NotebookEdit"];
 
@@ -46,6 +46,7 @@ export function triageCommand(cfg: Config, prompt: string, o: { bin?: string } =
     modelFor(cfg, "intake"),
     "--permission-mode",
     "acceptEdits",
+    ...claudeScope(TRIAGE_TOOLS, cfg.agent.personal_setup),
     "--allowedTools",
     TRIAGE_TOOLS.join(","),
     "--disallowedTools",

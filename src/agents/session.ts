@@ -7,6 +7,18 @@
 import { spawn } from "node:child_process";
 import { type Owner, ownerAlive, sameProcess } from "../lock.ts";
 
+/**
+ * Pure (ADR 0039): a `claude -p` session that sees only `tools`, the repo's own settings (`.claude/settings.json`, where
+ * Kitchen's guard hooks live, and settings.local.json) and no MCP servers, user plugins, skills or slash commands.
+ * `personal` (agent.personal_setup) keeps the person's setup; the tool list stays either way. `--tools` and
+ * `--setting-sources` take several values: the caller keeps the prompt right after `-p` and a flag after these.
+ */
+export const claudeScope = (tools: string[], personal: boolean): string[] => [
+  "--tools",
+  tools.join(","),
+  ...(personal ? [] : ["--setting-sources", "project,local", "--strict-mcp-config", "--disable-slash-commands"]),
+];
+
 /** How long a session may live after its final line. */
 export const SESSION_GRACE_MS = 10_000;
 /** After SIGTERM, how long the group has before SIGKILL. */
