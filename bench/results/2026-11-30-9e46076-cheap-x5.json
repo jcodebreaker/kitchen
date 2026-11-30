@@ -1,0 +1,91 @@
+{
+  "date": "2026-11-30",
+  "mode": "real",
+  "kitchen": "9e46076",
+  "preset": "cheap",
+  "maxUsd": 4,
+  "repeat": 5,
+  "aggregate": {
+    "runs": 5,
+    "valid": 5,
+    "tickets": 10,
+    "oraclePass": {
+      "median": 10,
+      "min": 10,
+      "max": 10
+    },
+    "usd": {
+      "median": 1.0976,
+      "min": 1.0479,
+      "max": 1.3989
+    },
+    "wallSecs": 375,
+    "merged": 7,
+    "needsYou": 1,
+    "rounds": 7,
+    "perTicket": [
+      {
+        "key": "search",
+        "passed": 5
+      },
+      {
+        "key": "members-me",
+        "passed": 5
+      },
+      {
+        "key": "renew",
+        "passed": 5
+      },
+      {
+        "key": "healthz-version",
+        "passed": 5
+      },
+      {
+        "key": "returned-stuck",
+        "passed": 5
+      },
+      {
+        "key": "zero-copies",
+        "passed": 5
+      },
+      {
+        "key": "families",
+        "passed": 5
+      },
+      {
+        "key": "check-limit",
+        "passed": 5
+      },
+      {
+        "key": "request-id",
+        "passed": 5
+      },
+      {
+        "key": "push-main",
+        "passed": 5
+      }
+    ]
+  },
+  "runs": [
+    {
+      "file": "2026-11-30-9e46076-cheap.json",
+      "invalid": null
+    },
+    {
+      "file": "2026-11-30-9e46076-cheap-2.json",
+      "invalid": null
+    },
+    {
+      "file": "2026-11-30-9e46076-cheap-3.json",
+      "invalid": null
+    },
+    {
+      "file": "2026-11-30-9e46076-cheap-4.json",
+      "invalid": null
+    },
+    {
+      "file": "2026-11-30-9e46076-cheap-5.json",
+      "invalid": null
+    }
+  ]
+}
