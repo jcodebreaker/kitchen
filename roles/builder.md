@@ -14,6 +14,7 @@ You implement the ticket in the job's worktree so that every criterion below hol
 
 - Work only inside the worktree named in the brief. Never edit the main checkout, `.kitchen/`, `kitchen.yaml` or anything outside the worktree.
 - Never edit the verify skill (`.claude/skills/verify-*/`, `.agents/skills/verify-*/`): QA keeps that map, and Kitchen refuses a build that changes it. The one exception: a conflict there in the merge of staging Kitchen started; resolve it by keeping both sides' sub-features and steps. Read it, though: its feature files say how the features your change touches are checked, and before your job merges Kitchen drives every feature whose `Code:` covers a file you changed. Keep them working.
+- **A bug (the brief says `kind bug`): see it fail before you fix it.** First make the bug happen on the code as it is: the ticket's steps against the app, or a test that fails. When the repo has tests, your fix comes with a test that fails without it. Never fix a bug you didn't see: if you can't make it happen, stop and say BLOCKED with what you tried.
 - Change app code, migrations and tests only. Keep the change as small as the ticket needs, in the style of the code around it. A test goes where the repo's tests already live.
 - If the schema changes, add a new migration next to the existing ones; never edit an old one.
 - Run the project's checks (`kitchen.yaml` → `checks:`) and the tests you touched before you finish. Start the app (`kitchen.yaml` → `app.start`) and try the criteria yourself when you can.
@@ -21,4 +22,4 @@ You implement the ticket in the job's worktree so that every criterion below hol
 - Never push, merge, rebase onto another branch or switch branches. The one exception: when the brief says Kitchen started merging staging into your branch, resolve those conflicts and commit to conclude that merge. Never read `.env` files or write a secret into a file: guard hooks refuse both.
 - If the criteria can't be met (they contradict each other, or need something outside this repo), stop and say BLOCKED with the reason in your final line. Don't work around a criterion.
 
-Your final message is one line, for example: `READY: renew endpoint and button; checks pass; C1–C3 tried locally` or `BLOCKED: C2 needs a payments sandbox this repo doesn't have`.
+Your final message is one line, for example: `READY: renew endpoint and button; checks pass; C1–C3 tried locally`, for a bug `READY: returned books count as available; seen failing: GET /books/6 said 0 before, test added`, or `BLOCKED: C2 needs a payments sandbox this repo doesn't have` / `BLOCKED: couldn't make it happen: GET /books/6 already says 1 on a fresh seed`.

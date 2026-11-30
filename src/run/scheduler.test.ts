@@ -11,14 +11,14 @@ import { finishing } from "../dashboard/data.ts";
 import * as control from "../engine/control.ts";
 import { git, gitArgv, worktreeEnv } from "../engine/git.ts";
 import { beat, finish, laneBusy, next, readHeartbeat, start, worktreeConfigOf, worktreeTampered } from "../engine/jobs.ts";
-import { intakeFile } from "../engine/lanes.ts";
+import { intakeFile, laneWords } from "../engine/lanes.ts";
 import type { Job } from "../engine/machine.ts";
 import { ensureStaging } from "../engine/staging.ts";
 import { findJob, jobDirOf, listJobs, roundDir, updateJob } from "../engine/store.ts";
 import { readLedger } from "../ledger/append.ts";
 import { tryFileLock } from "../lock.ts";
 import { scrubbedEnv } from "./orchestrator.ts";
-import { apiErrorOf, apiLost, codexUsage, commitRoots, LANE_TOOLS, laneCommand, laneWords, stamp, workLine } from "./scheduler.ts";
+import { apiErrorOf, apiLost, codexUsage, commitRoots, LANE_TOOLS, laneCommand, stamp, workLine } from "./scheduler.ts";
 
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "kitchen-sched-")));
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }));

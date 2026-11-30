@@ -29,6 +29,7 @@ import { CONFIRM_KEY, clarificationsSection, questionsAsked, readRounds, recordQ
 import { clearControl, fileSlices, fileTicket, moveJob, readControl } from "./control.ts";
 import { branchExists, diffSize, git, gitOut, revParse } from "./git.ts";
 import {
+  blockedOf,
   changesOf,
   claimOf,
   criteriaOf,
@@ -1060,7 +1061,13 @@ async function finishLane(repo: string, id: string, key?: string): Promise<Finis
         `${job.branch} doesn't contain ${targetOf(cfg, job)}'s ${job.base.slice(0, 7)}: conclude the merge Kitchen started (resolve, git add, git commit)`,
       );
     const ahead = Number(await gitOut(repo, ["rev-list", "--count", `${job.base}..${job.branch}`]));
-    if (!ahead) return refuseLane(repo, job, `${job.branch} has no commit since ${job.base.slice(0, 7)}: nothing was built`);
+    if (!ahead) {
+      // ADR 0038: a builder that stopped (`BLOCKED: <why>`) is the person's to decide: no try spent, no retry.
+      const blocked = job.running?.stream ? blockedOf(path.join(dir, job.running.stream)) : null;
+      if (blocked)
+        return moveOn(repo, job, "needs-human", `${job.id}  the builder stopped: ${blocked} → needs-human`, { reason: `the builder stopped: ${blocked}` });
+      return refuseLane(repo, job, `${job.branch} has no commit since ${job.base.slice(0, 7)}: nothing was built`);
+    }
     const edits = await builderMapEdits(repo, job.base, job.branch, job.mapCommits ?? []);
     if (edits.length)
       return refuseLane(

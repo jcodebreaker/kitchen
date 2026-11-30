@@ -3,7 +3,7 @@
 // these files.
 //
 //   intake  → .kitchen/jobs/<id>/intake.md
-//   build   → commits on kitchen/<id> (Kitchen runs the checks itself)
+//   build   → commits on kitchen/<id> (Kitchen runs the checks itself); no commit and a final `BLOCKED: <why>`: stopped
 //   qa      → .kitchen/jobs/<id>/rounds/<n>/qa/verdict.json, plus the evidence files it cites (same folder)
 //   review  → .kitchen/jobs/<id>/rounds/<n>/review.json
 //   regress → .kitchen/jobs/<id>/rounds/<n>/regress/verdict.json (one row per feature driven), plus its evidence
@@ -548,6 +548,32 @@ export function readReview(jobDir: string, round: number): Review | { refused: s
   }));
   if (findings.some((f) => f.blocks && !f.why.trim())) return { refused: "a blocking finding needs a why" };
   return { verdict: findings.some((f) => f.blocks) ? "BLOCKING" : "PASS", findings, summary: String(v.summary ?? "") };
+}
+
+/** A lane's last words: claude's result text, codex's last agent message or failure. Pure. */
+export function laneWords(line: string): string | null {
+  try {
+    const e = JSON.parse(line) as { type?: string; result?: unknown; item?: { type?: string; text?: string }; error?: { message?: string } };
+    if (e.type === "result" && typeof e.result === "string") return e.result;
+    if (e.type === "item.completed" && e.item?.type === "agent_message" && e.item.text) return e.item.text;
+    if (e.type === "turn.failed" && e.error?.message) return e.error.message;
+  } catch {}
+  return null;
+}
+
+/**
+ * ADR 0038: why the builder stopped, when its last words (in the lane's stream, `job.running.stream`) are
+ * `BLOCKED: <why>`; null otherwise (no stream, no final message, or another final line).
+ */
+export function blockedOf(stream: string): string | null {
+  let words: string | null = null;
+  try {
+    for (const l of fs.readFileSync(stream, "utf8").split("\n")) words = laneWords(l) ?? words;
+  } catch {
+    return null;
+  }
+  const last = (words ?? "").trim().split("\n").pop()?.trim() ?? "";
+  return /^BLOCKED:\s*(\S.*)$/.exec(last)?.[1] ?? null;
 }
 
 /** ADR 0028 §4: the inbox item key of a check's finding `n` (1-based, QA's numbering) in `round`. */
