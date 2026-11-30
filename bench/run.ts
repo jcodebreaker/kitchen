@@ -1,10 +1,14 @@
-// `npm run bench -- [--tickets a,b] [--models cheap|haiku|default] [--dry] [--max-usd n] [--out dir] [--paid]`
+// `npm run bench -- [--tickets a,b] [--models cheap|haiku|default] [--dry] [--max-usd n] [--repeat n] [--out dir] [--paid]`
 // `npm run bench -- --estimate [--models p] [--ledger <ledger.jsonl>]`
 //
 // Kitchen's benchmark: a fresh copy of fixtures/e-library in a temp dir (never inside this repo), `kitchen init --yes`,
 // the model preset, the tickets filed with `kitchen ticket --no-run`, then `kitchen run --max-usd n` until the queue
 // drains. Each ticket is then judged by its own oracle (bench/oracles/<key>.mjs) on the merged staging, never by
 // Kitchen's QA. Results: bench/results/<date>-<sha>-<preset>[-dry].json and a row in bench/results/SUMMARY.md.
+//
+// --repeat n runs all of that n times in a row, each on a fresh fixture copy with its own JSON and row, then adds the
+// median of the valid runs (bench/aggregate.ts): one run is noise. A run whose `kitchen run` lost the API is invalid
+// (its row says so) and left out of the median: a network failure is not Kitchen's.
 //
 // --dry runs the same pipeline with a stand-in agent (bench/dry/agent.mjs as KITCHEN_CLAUDE_BIN): $0, no model. A real
 // run spends money: it needs --paid, which only the owner adds, once per run.
@@ -13,6 +17,7 @@ import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { aggregate, aggregateRow, oracleCell, perTicketCell, type RunResult, usdCell, wall } from "./aggregate.ts";
 import { BENCH_LANES, estimate, knownCosts, type LaneCost, ledgerCosts, PRESETS, presetModel, renderEstimate } from "./estimate.ts";
 import { FIXTURE, TICKETS, type Ticket } from "./tickets.ts";
 
@@ -32,6 +37,7 @@ type Args = {
   ledger?: string;
   timeoutMin: number;
   keep: boolean;
+  repeat: number;
 };
 
 function parseArgs(argv: string[]): Args {
@@ -42,12 +48,12 @@ function parseArgs(argv: string[]): Args {
     if (v === undefined || v.startsWith("--")) throw new Error(`${name} needs a value`);
     return v;
   };
-  const known = ["--tickets", "--models", "--dry", "--estimate", "--paid", "--max-usd", "--out", "--ledger", "--timeout-min", "--keep"];
+  const known = ["--tickets", "--models", "--dry", "--estimate", "--paid", "--max-usd", "--out", "--ledger", "--timeout-min", "--keep", "--repeat"];
   const odd = argv.filter(
     (a, i) =>
       a.startsWith("--") &&
       !known.includes(a) &&
-      !(i > 0 && ["--tickets", "--models", "--max-usd", "--out", "--ledger", "--timeout-min"].includes(argv[i - 1])),
+      !(i > 0 && ["--tickets", "--models", "--max-usd", "--out", "--ledger", "--timeout-min", "--repeat"].includes(argv[i - 1])),
   );
   if (odd.length) throw new Error(`unknown ${odd.join(", ")} (it takes ${known.join(", ")})`);
   const keys = val("--tickets")
@@ -60,6 +66,8 @@ function parseArgs(argv: string[]): Args {
   if (!(preset in PRESETS)) throw new Error(`--models is one of ${Object.keys(PRESETS).join(", ")}`);
   const maxUsd = Number(val("--max-usd") ?? 10);
   if (!(maxUsd > 0)) throw new Error("--max-usd is a positive number of dollars");
+  const repeat = Number(val("--repeat") ?? 1);
+  if (!(Number.isInteger(repeat) && repeat >= 1)) throw new Error("--repeat is a whole number of runs, 1 or more");
   const dry = argv.includes("--dry");
   return {
     tickets: keys ? TICKETS.filter((t) => keys.includes(t.key)) : TICKETS,
@@ -72,6 +80,7 @@ function parseArgs(argv: string[]): Args {
     ledger: val("--ledger"),
     timeoutMin: Number(val("--timeout-min") ?? (dry ? 10 : 120)),
     keep: argv.includes("--keep"),
+    repeat,
   };
 }
 
@@ -209,12 +218,55 @@ async function main() {
     log(est());
     return 0;
   }
+  const total = `${a.repeat} runs × up to $${a.maxUsd} = up to $${a.repeat * a.maxUsd}`;
   if (!a.dry && !a.paid) {
     log(est());
+    if (a.repeat > 1) log(`--repeat ${a.repeat}: ${total}`);
     log("\nA real run spends money on model calls. The owner approves each one: add --paid to start it (or --dry for a $0 run).");
     return 2;
   }
+  if (!a.dry) log(`bench: ${total} (--max-usd caps each run)`);
 
+  const runs: { result: RunResult; file: string }[] = [];
+  for (let i = 1; i <= a.repeat; i++) {
+    if (a.repeat > 1) log(`\n=== run ${i} of ${a.repeat} ===`);
+    runs.push(await benchOnce(a, sha));
+  }
+  if (a.repeat < 2) return 0;
+
+  // The median of the valid runs: one line, one row in SUMMARY.md, one JSON naming the run files.
+  const date = new Date().toISOString().slice(0, 10);
+  const invalid = runs.filter((r) => r.result.summary.invalid);
+  const g = aggregate(runs.map((r) => r.result));
+  log(
+    `\n=== ${a.repeat} runs, ${a.repeat - invalid.length} valid${invalid.length ? ` (invalid, lost the API: ${invalid.map((r) => r.file).join(", ")})` : ""} ===`,
+  );
+  if (!g) {
+    log("no valid run, so no median: every run lost the API, and nothing here says anything about Kitchen");
+    return 1;
+  }
+  const name = `${date}-${sha}-${a.preset}${a.dry ? "-dry" : ""}-x${a.repeat}`;
+  let file = path.join(RESULTS, `${name}.json`);
+  for (let n = 2; fs.existsSync(file); n++) file = path.join(RESULTS, `${name}-${n}.json`);
+  const runFiles = runs.map((r) => ({ file: r.file, invalid: r.result.summary.invalid ?? null }));
+  fs.writeFileSync(
+    file,
+    `${JSON.stringify({ date, mode: a.dry ? "dry" : "real", kitchen: sha, preset: a.preset, maxUsd: a.maxUsd, repeat: a.repeat, aggregate: g, runs: runFiles }, null, 2)}\n`,
+  );
+  const summary = path.join(RESULTS, "SUMMARY.md");
+  const row = aggregateRow(g, { date, dry: a.dry, kitchen: sha, preset: a.preset, file: path.basename(file) });
+  fs.appendFileSync(summary, `${row}\n`);
+  log(`median of ${g.valid}: oracle pass ${oracleCell(g)} · ${usdCell(g)} · wall ${wall(g.wallSecs)} · ${perTicketCell(g)}`);
+  log(row);
+  log(`\naggregate: ${path.relative(ROOT, file)} · row added to ${path.relative(ROOT, summary)}`);
+  return 0;
+}
+
+/** Lines in `kitchen run`'s output that mean a lane lost the API: the run says nothing about Kitchen. */
+const API_LOST = [": lost the API (", "ended before doing anything"];
+
+/** One whole bench run on a fresh fixture copy: its JSON and SUMMARY.md row written, the result returned. */
+async function benchOnce(a: Args, sha: string): Promise<{ result: RunResult & { mode: string }; file: string }> {
   const t0 = Date.now();
   const base = a.out ? path.resolve(a.out) : os.tmpdir();
   fs.mkdirSync(base, { recursive: true });
@@ -284,9 +336,11 @@ async function main() {
   const runLog = path.join(run, "run.log");
   const child = spawn(process.execPath, [CLI, "run", "--max-usd", String(a.maxUsd), "--repo", repo], { cwd: repo, env, stdio: ["ignore", "pipe", "pipe"] });
   const runOut = fs.createWriteStream(runLog);
+  let runText = "";
   for (const s of [child.stdout, child.stderr])
     s.on("data", (d: Buffer) => {
       runOut.write(d);
+      runText += d.toString();
       for (const l of d.toString().split("\n").filter(Boolean)) log(`  | ${l}`);
     });
   let timedOut = false;
@@ -299,6 +353,8 @@ async function main() {
   clearTimeout(timer);
   await new Promise((r) => runOut.end(r));
   const runSecs = Math.round((Date.now() - tRun) / 1000);
+  const apiLost = runText.split("\n").find((l) => API_LOST.some((m) => l.includes(m)));
+  if (apiLost) log(`  INVALID: a lane lost the API; this run is left out of any median (${apiLost.trim()})`);
 
   // 5. Judge each ticket by its oracle on the merged staging, and read what Kitchen did from its job files and ledger.
   const jobFile = (key: string) => (ids[key] ? path.join(repo, ".kitchen", "jobs", ids[key], "job.json") : "");
@@ -360,6 +416,7 @@ async function main() {
       runExit: runCode,
       timedOut,
       vacuousOracles: vacuous,
+      ...(apiLost ? { invalid: "API", invalidLine: apiLost.trim() } : {}),
     },
     tickets: perTicket,
     lanes,
@@ -388,7 +445,7 @@ async function main() {
     `\nresults: ${path.relative(ROOT, file)} · row added to ${path.relative(ROOT, summary)} · run folder ${run}${a.keep ? "" : " (removed; --keep keeps it)"}`,
   );
   if (!a.keep) fs.rmSync(run, { recursive: true, force: true });
-  return 0;
+  return { result, file: path.basename(file) };
 }
 
 const SUMMARY_HEAD = `# Bench results
@@ -405,15 +462,15 @@ function summaryRow(
     mode: string;
     kitchen: string;
     preset: string;
-    summary: { tickets: number; oraclePass: number; merged: number; needsYou: number; rounds: number; wallSecs: number; usd: number; timedOut: boolean };
+    summary: RunResult["summary"] & { timedOut: boolean };
     tickets: { key: string; oracle: string }[];
   },
   file: string,
 ): string {
   const s = r.summary;
-  const wall = `${Math.floor(s.wallSecs / 60)}m ${String(s.wallSecs % 60).padStart(2, "0")}s${s.timedOut ? " (timed out)" : ""}`;
+  const took = `${wall(s.wallSecs)}${s.timedOut ? " (timed out)" : ""}`;
   const each = r.tickets.map((t) => `${t.key} ${t.oracle === "PASS" ? "ok" : "FAIL"}`).join(", ");
-  return `| ${r.date} | ${r.mode} | ${r.kitchen} | ${r.preset} | ${s.oraclePass}/${s.tickets} | ${s.merged} | ${s.needsYou} | ${s.rounds} | ${wall} | $${s.usd.toFixed(2)} | ${each} | ${file} |`;
+  return `| ${r.date} | ${s.invalid ? `invalid (${s.invalid})` : r.mode} | ${r.kitchen} | ${r.preset} | ${s.oraclePass}/${s.tickets} | ${s.merged} | ${s.needsYou} | ${s.rounds} | ${took} | $${s.usd.toFixed(2)} | ${each} | ${file} |`;
 }
 
 main().then(
