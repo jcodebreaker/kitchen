@@ -64,6 +64,7 @@ import {
   prOpen,
   roundsUsed,
   type Stage,
+  TICKET_ONLY,
   VERIFIED_WORDS,
 } from "./machine.ts";
 import { markRead, operatorNotes, unreadMessages } from "./messages.ts";
@@ -396,7 +397,7 @@ const criteriaSnapshot = (dir: string, round: number) => path.join(qaDir(dir, ro
  * ADR 0017 §5: round 2 and later, when the last QA passed and the criteria are the same, QA re-drives what passed
  * (its checks, its scripts, the map's recipes) instead of exploring from zero.
  */
-function redriveNote(dir: string, job: Job): string {
+function redriveNote(dir: string, job: Job, ticketOnly = false): string {
   for (let r = job.round - 1; r >= 1; r--) {
     if (!fs.existsSync(path.join(qaDir(dir, r), "verdict.json"))) continue;
     const qa = readQa(dir, r, criteriaOf(dir));
@@ -412,7 +413,7 @@ function redriveNote(dir: string, job: Job): string {
     return [
       "## Re-drive, don't re-explore",
       "",
-      `Round ${r}'s QA passed these same criteria (its verdict, evidence and scripts are in ${rel}/ in the job folder). The job went back to Build since, so the code changed: re-drive each criterion the way round ${r} checked it (reuse its scripts and commands) and the touched features' recipes below, on this round's app, and save fresh evidence here. Explore beyond that only where this round's change reaches something those checks don't.`,
+      `Round ${r}'s QA passed these same criteria (its verdict, evidence and scripts are in ${rel}/ in the job folder). The job went back to Build since, so the code changed: re-drive each criterion the way round ${r} checked it (reuse its scripts and commands)${ticketOnly ? "" : " and the touched features' recipes below"}, on this round's app, and save fresh evidence here. Explore beyond that only where this round's change reaches something those checks don't.`,
       "",
       qa.criteria.map((c) => `- ${c.id}: ${c.note} (${c.evidence.join(", ")})`).join("\n"),
       "",
@@ -521,7 +522,7 @@ function brief(
     lane === "build" || lane === "review" ? catchUpNote(cfg, dir, job, lane, o.head) : "",
     lane === "build" || lane === "intake" ? earlier(cfg, dir, job) : "",
     lane === "qa" || lane === "regress" ? refusedNote(dir) : "",
-    lane === "qa" && !isCheck(job) && !job.qaRetry ? redriveNote(dir, job) : "",
+    lane === "qa" && !isCheck(job) && !job.qaRetry ? redriveNote(dir, job, cfg.qa.scope === "ticket") : "",
     lane === "qa" && job.qaRetry ? retryNote(dir, job.qaRetry) : "",
     lane === "qa" && isCheck(job) ? checkNote(cfg, job, qd) : "",
     o.map ?? "",
@@ -804,6 +805,7 @@ export async function start(
             changesOf(dir),
             skillIn(repo, cfg, wt, skillNameOf(repo, cfg)),
             isCheck(job),
+            cfg.qa.scope === "ticket" && !isCheck(job),
           )
         : lane === "regress" && job.drive
           ? regressSection(mapIn(repo, cfg, wt), job.drive.features)
@@ -1503,14 +1505,25 @@ async function gateMerge(repo: string, cfg: Config, job: Job, head: string, who:
     });
   const log = path.join(roundDir(dir, job.round), "merge.log");
   const diff = (await diffSize(repo, job.base, head).catch(() => null))?.files;
+  // ADR 0043: with qa.scope: ticket the trial merge and its checks run as ever, but no feature is driven: the ones it
+  // touches are only named in the line.
+  const notDriven: string[] = [];
   const m = await mergeToTarget(repo, cfg, job, head, {
     log,
     // ADR 0035: the person saw the merge check's failure and said merge: no drive again.
-    gate: who === "person" && job.held?.startsWith(MERGE_CHECK_SAW) ? undefined : (t) => touchedBy(repo, cfg, t),
+    gate:
+      who === "person" && job.held?.startsWith(MERGE_CHECK_SAW)
+        ? undefined
+        : cfg.qa.scope === "ticket"
+          ? async (t) => {
+              notDriven.push(...(await touchedBy(repo, cfg, t)));
+              return [];
+            }
+          : (t) => touchedBy(repo, cfg, t),
     onCheck: checking(repo, job.id, log),
     prBody: (c) => prBodyOf(repo, cfg, job, c, diff),
   });
-  const said = who === "person" ? "you said merge" : "review PASS";
+  const said = `${who === "person" ? "you said merge" : "review PASS"}${notDriven.length ? `, ${TICKET_ONLY}: ${notDriven.join(", ")}` : ""}`;
   if (m.ok) return m.via === "pr" ? prOpened(repo, cfg, job, m, head, `${said} → `, who) : merged(repo, cfg, job, m, `${said} → `, who);
   if (m.drive) {
     await git(repo, ["update-ref", driveRef(job.id), m.drive.sha]);
@@ -1687,7 +1700,8 @@ async function finishRegress(repo: string, cfg: Config, job: Job): Promise<Finis
   const diff = (await diffSize(repo, job.base, d.head).catch(() => null))?.files;
   const m = await mergeToTarget(repo, cfg, job, d.head, {
     log,
-    gate: (t) => touchedBy(repo, cfg, t),
+    // ADR 0043: qa.scope set to ticket while this lane drove: the new merge isn't driven again.
+    gate: cfg.qa.scope === "ticket" ? undefined : (t) => touchedBy(repo, cfg, t),
     drove: { onto: d.onto, sha: d.sha },
     onCheck: checking(repo, job.id, log),
     prBody: (c) => `${saw ? `**${saw[0].toUpperCase()}${saw.slice(1)}.** Merge it, or ask for changes.\n\n` : ""}${prBodyOf(repo, cfg, job, c, diff)}`,

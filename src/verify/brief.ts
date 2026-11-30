@@ -39,6 +39,10 @@ function featureFiles(fs: Feature[], name: string): string {
 const index = (fs: Feature[]) =>
   fs.map((f) => `- ${f.id}: ${f.title} · sub-features ${f.subs.map((s) => s.id).join(", ") || "none"} · Code: ${f.code.join(", ")}`).join("\n");
 
+/** ADR 0043: what QA is told when kitchen.yaml sets `qa.scope: ticket`. */
+export const TICKET_ONLY_QA =
+  "Ticket-only (kitchen.yaml `qa.scope: ticket`): check only the criteria. Don't follow these features' recipes and write no `R-` rows: Kitchen's sweep and verify runs drive them. Keep the map for what this ticket adds or changes, starting from the feature's file in the worktree.";
+
 /** The QA lane's map section: the index, the features this job's files touch, and how to keep the map. */
 export function qaMapSection(
   map: FeatureMap & { name: string | null },
@@ -47,6 +51,7 @@ export function qaMapSection(
   changes: string[] = [],
   where: { skill: string; local: boolean } = { skill: map.name ? `.claude/skills/${map.name}` : "", local: false },
   check = false,
+  ticketOnly = false,
 ): string {
   // ADR 0028: a check has no branch: what QA keeps goes to the map itself when the check is done.
   const lands = check
@@ -56,6 +61,7 @@ export function qaMapSection(
       : "Kitchen commits your files into the job branch when QA passes";
   if (!map.name)
     return `## The verify map\n\nStaging has no verify skill yet: Kitchen adds its skeleton with the first map update. Check the criteria as your role says, and write a feature file for each user-facing feature this job touches in \`${qaFolder}/map/\` (the contract is in your role).\n`;
+  const name = map.name;
   const hit = touchedFeatures(map.features, files);
   const rest = map.features.filter((f) => !hit.includes(f));
   return [
@@ -73,9 +79,12 @@ export function qaMapSection(
     "",
     map.readme ? quote(cut(map.readme, README_MAX)) : "(no README.md yet)",
     "",
-    hit.length
-      ? `### Features this job touches (their \`Code:\` covers its files): follow these recipes\n\n${featureFiles(hit, map.name)}`
-      : "### Features this job touches\n\nNone yet: no feature file's `Code:` covers this job's files.",
+    // ADR 0043: ticket-only: the touched features are named for map upkeep, their recipes left out (nothing to drive).
+    hit.length && ticketOnly
+      ? `### Features this job touches (ticket-only: don't drive them)\n\n${TICKET_ONLY_QA}\n\n${hit.map((f) => `- ${f.id}: ${f.title} (${featuresRel(name)}/${f.id}.md) · Code: ${f.code.join(", ")}`).join("\n")}`
+      : hit.length
+        ? `### Features this job touches (their \`Code:\` covers its files): follow these recipes\n\n${featureFiles(hit, map.name)}`
+        : "### Features this job touches\n\nNone yet: no feature file's `Code:` covers this job's files.",
     "",
     rest.length ? `### Other features (not touched; read one only if a criterion needs it)\n\n${index(rest)}` : "",
     "",

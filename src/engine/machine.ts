@@ -94,6 +94,8 @@ export const prOpen = (j: Pick<Job, "stage" | "pr">) => j.stage === "ready" && j
 export const PR_OPEN_WORDS = "PR open · waiting for review";
 /** ADR 0035: a job held at Ready because the merge check saw a feature fail; the person merges it or asks for changes. */
 export const MERGE_CHECK_SAW = "the merge check saw ";
+/** ADR 0043: with `qa.scope: ticket`, what the log and the Report say about the features a job touched. */
+export const TICKET_ONLY = "ticket-only: features not driven (kitchen.yaml qa.scope)";
 
 /** One lane agent's run, as `kitchen job start` opened it and `kitchen job finish` closed it. */
 export type AgentRunRef = {

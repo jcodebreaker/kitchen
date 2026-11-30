@@ -303,6 +303,29 @@ test("ADR 0035: a red drive on the merged result holds the job at Ready; Ask for
   assert.deepEqual([findJob(r, id).stage, findJob(r, id).mergedBy], ["done", "person"]);
 });
 
+test("ADR 0043: qa.scope: ticket: QA's brief carries no recipes; review goes straight to the merge, its checks run, no feature is driven", async () => {
+  const r = await repo();
+  await withSearch(r);
+  fs.writeFileSync(path.join(r, "kitchen.yaml"), `checks: [{ name: guard, run: "test ! -e BROKEN" }]\nqa: { scope: ticket }\n`);
+  const id = await toBuild(r, "sort the lines");
+  await build(r, id, { "app.txt": "four\none\nthree\ntwo\n" });
+  const q = await qa(r, id);
+  assert.match(
+    q.brief,
+    /### Features this job touches \(ticket-only: don't drive them\)\n\nTicket-only \(kitchen\.yaml `qa\.scope: ticket`\): check only the criteria[\s\S]*- search: Search \(/,
+  );
+  assert.doesNotMatch(q.brief, /follow these recipes|### search \(|\*\*Match\.\*\*/);
+  const rv = await review(r, id);
+  assert.equal(rv.to, "done");
+  assert.match(rv.line, /review PASS, ticket-only: features not driven \(kitchen\.yaml qa\.scope\): search → merged into staging/);
+  assert.equal(fs.existsSync(regressDir(dirOf(r, id), 1)), false);
+  assert.match(fs.readFileSync(path.join(dirOf(r, id), "rounds", "1", "merge.log"), "utf8"), /test ! -e BROKEN/);
+  assert.equal(g(r, "show", "staging:app.txt"), "four\none\nthree\ntwo");
+  const rep = fs.readFileSync(path.join(dirOf(r, id), "report.html"), "utf8");
+  assert.match(rep, /ticket-only: features not driven \(kitchen\.yaml qa\.scope\): <code>search<\/code>/);
+  assert.doesNotMatch(rep, /Features driven before the merge/);
+});
+
 test("staging moves while the features are driven: Kitchen merges again and the lane drives the new merge", async () => {
   const r = await repo();
   await withSearch(r);
