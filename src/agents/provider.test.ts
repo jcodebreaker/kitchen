@@ -4,7 +4,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, test } from "vitest";
-import { codexCleanArgs, pickClaudeProvider, readClaudeProvider, readCodexSetup, readCodexSetupText } from "./provider.ts";
+import { codexCleanArgs, codexHomeFor, codexPins, pickClaudeProvider, readClaudeProvider, readCodexSetup, readCodexSetupText } from "./provider.ts";
+
+const none = { mcp: [], plugins: [], profiles: [], notify: false, providers: {} };
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "kitchen-provider-"));
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -70,16 +72,49 @@ test("codex: the MCP servers, plugins and notify of a config.toml, and the provi
   assert.equal(c.notify, true);
   assert.equal(c.provider, "corp");
   assert.equal(c.profile, "work");
-  assert.deepEqual(readCodexSetupText(""), { mcp: [], plugins: [], notify: false });
+  assert.deepEqual(c.profiles, ["work"]);
+  assert.equal(c.model, "gpt-5.4");
+  assert.deepEqual(c.providers, { corp: { base_url: "https://gw" } });
+  assert.deepEqual(readCodexSetupText(""), none);
   assert.deepEqual(readCodexSetupText('mcp_servers = { a = { command = "x", env = { B = "1" } } }').mcp, [], "inline: never a wrong name");
 });
 
 test("codex: each entry off by its own enabled = false, names quoted in the value; nothing to turn off, no -c", () => {
-  assert.deepEqual(codexCleanArgs({ mcp: ["a", 'q"x'], plugins: [], notify: false }), ["-c", 'mcp_servers={"a"={enabled=false},"q\\"x"={enabled=false}}']);
-  assert.deepEqual(codexCleanArgs({ mcp: [], plugins: [], notify: false }), []);
+  assert.deepEqual(codexCleanArgs({ ...none, mcp: ["a", 'q"x'] }), ["-c", 'mcp_servers={"a"={enabled=false},"q\\"x"={enabled=false}}']);
+  assert.deepEqual(codexCleanArgs(none), []);
+  assert.deepEqual(codexCleanArgs({ ...none, mcp: ["a"], ignored: true }), [], "config.toml ignored: no stub for a server Codex never loads");
   const home = path.join(root, "codex");
   fs.mkdirSync(home);
-  assert.deepEqual(readCodexSetup({ CODEX_HOME: home }), { mcp: [], plugins: [], notify: false });
+  assert.deepEqual(readCodexSetup({ CODEX_HOME: home }), none);
   fs.writeFileSync(path.join(home, "config.toml"), "[mcp_servers.x]\ncommand = 'x'\n");
   assert.deepEqual(readCodexSetup({ CODEX_HOME: home }).mcp, ["x"]);
+  assert.deepEqual(readCodexSetup({ CODEX_HOME: home }, ["codex", "--ignore-user-config"]), { ...none, ignored: true });
+  // agent.command's `env CODEX_HOME=…` prefix is the config Codex reads, so Kitchen reads it too.
+  assert.equal(codexHomeFor(["env", "FOO=1", `CODEX_HOME=${home}`, "codex"], { CODEX_HOME: "/elsewhere" }), home);
+  assert.equal(codexHomeFor(["/usr/bin/env", "codex", "CODEX_HOME=/x"], { CODEX_HOME: "/mine" }), "/mine");
+  assert.equal(codexHomeFor(undefined, { CODEX_HOME: "/mine" }), "/mine");
+  assert.deepEqual(readCodexSetup({ CODEX_HOME: "/nowhere" }, ["env", `CODEX_HOME=${home}`, "codex"]).mcp, ["x"]);
+});
+
+test("codex pins: no extra writable roots, the lane's network, the shell env only Kitchen's names, profiles' subagents off", () => {
+  const pins = codexPins({ ...none, profiles: ["w.x"] }, { network: true, envNames: ["PATH", "KITCHEN_JOB", "bad name", "A=B"] });
+  assert.deepEqual(pins, [
+    "-c",
+    "sandbox_workspace_write.writable_roots=[]",
+    "-c",
+    "sandbox_workspace_write.network_access=true",
+    "-c",
+    'shell_environment_policy.inherit="all"',
+    "-c",
+    "shell_environment_policy.ignore_default_excludes=true",
+    "-c",
+    "shell_environment_policy.exclude=[]",
+    "-c",
+    "shell_environment_policy.experimental_use_profile=false",
+    "-c",
+    'shell_environment_policy.include_only=["KITCHEN_JOB","PATH"]',
+    "-c",
+    'profiles={"w.x"={features={multi_agent=false,multi_agent_v2=false,enable_fanout=false}}}',
+  ]);
+  assert.ok(codexPins(none, { network: false, envNames: [] }).includes("sandbox_workspace_write.network_access=false"));
 });

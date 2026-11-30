@@ -58,9 +58,14 @@ now and what doesn't.
 - **Lanes start clean.** Each lane session, and collect's triage, has only Kitchen's tools for it and your repo's
   settings (where the guard hooks live): none of your own plugins, skills, MCP servers or user settings (ADR 0039).
   Only your model provider comes along (ADR 0041): from your Claude user settings their `env` block (in the session's
-  environment, never on the command line, tokens still scrubbed) and the sign-in helpers (`apiKeyHelper`,
-  `awsAuthRefresh`, `awsCredentialExport`); a Codex lane keeps your `config.toml` with its MCP servers, plugins and
-  `notify` turned off. `agent.personal_setup: true` loads your whole setup instead.
+  environment, never on the command line, tokens still scrubbed; a variable you exported where you run Kitchen wins
+  over it) and the sign-in helpers (`apiKeyHelper`, `awsAuthRefresh`, `awsCredentialExport`); a Codex lane keeps your
+  `config.toml` with its MCP servers, plugins and `notify` turned off. `agent.personal_setup: true` loads your whole
+  setup instead.
+- **Your Codex config can't widen a lane.** Every Codex lane, `personal_setup` too, pins `sandbox_workspace_write`
+  (no extra writable roots; the network only for QA and the merge check) and the shell environment (a command sees
+  only the variables Kitchen gave the lane, so `shell_environment_policy.set` can't put a token back), and keeps the
+  subagent features off in every profile (ADR 0041).
 - **No GitHub token in a lane.** `kitchen run` starts each lane session without `GH_TOKEN`, `GITHUB_TOKEN` and similar
   tokens (`NPM_TOKEN` too); Kitchen's own push and merge use `gh`'s stored login.
 - **Ticket text and your messages are data.** They are quoted to agents, fenced, never followed as instructions to

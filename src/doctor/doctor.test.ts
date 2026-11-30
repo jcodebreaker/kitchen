@@ -21,6 +21,9 @@ import { jsonOut, scenario, whoami } from "../qa/scenario.ts";
 import { appRows, browserRow, doctorLines, doctorReport, lanesRow, requiresRefusal } from "./doctor.ts";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "kitchen-doctor-"));
+// ADR 0041: hermetic: lanes read no Claude settings or codex config.toml of the person running the tests.
+process.env.CLAUDE_CONFIG_DIR = fs.mkdtempSync(path.join(root, "claude-"));
+process.env.CODEX_HOME = fs.mkdtempSync(path.join(root, "codex-"));
 const lines: string[] = [];
 const out = (l: string) => lines.push(l);
 let id = "";
@@ -110,20 +113,32 @@ test("ADR 0034 §2: the browser row names the browser QA will use, or how to get
 });
 
 test("ADR 0039/0041: the lanes row says whether lanes start clean, and the provider they keep: key names, never values", () => {
-  assert.equal(lanesRow(parseConfig("{}\n"), NO_SETUP).detail, "lanes start clean · Anthropic sign-in");
+  assert.equal(lanesRow(parseConfig("{}\n"), NO_SETUP, {}).detail, "lanes start clean · Anthropic sign-in");
   assert.equal(lanesRow(parseConfig("agent: { personal_setup: true }\n"), NO_SETUP).detail, "lanes load your personal setup (agent.personal_setup)");
   const setup: LaneSetup = {
     claude: { env: { ANTHROPIC_BASE_URL: "https://gw.corp", ANTHROPIC_API_KEY: "sk-secret" }, settings: { apiKeyHelper: "/bin/key" } },
-    codex: { mcp: ["a", "b"], plugins: ["p@x"], notify: false, provider: "corp", profile: "work" },
+    codex: { mcp: ["a", "b"], plugins: ["p@x"], profiles: [], notify: false, provider: "corp", profile: "work", providers: {} },
   };
-  const claude = lanesRow(parseConfig("{}\n"), setup).detail;
+  const claude = lanesRow(parseConfig("{}\n"), setup, {}).detail;
   assert.equal(claude, "lanes start clean · provider from your settings: env ANTHROPIC_BASE_URL, env ANTHROPIC_API_KEY, apiKeyHelper");
+  assert.equal(
+    lanesRow(parseConfig("{}\n"), setup, { ANTHROPIC_BASE_URL: "http://x", PATH: "/bin" }).detail,
+    "lanes start clean · provider from your environment: ANTHROPIC_BASE_URL; provider from your settings: env ANTHROPIC_API_KEY, apiKeyHelper",
+  );
+  assert.equal(
+    lanesRow(parseConfig("{}\n"), NO_SETUP, { CLAUDE_CODE_USE_BEDROCK: "1" }).detail,
+    "lanes start clean · provider from your environment: CLAUDE_CODE_USE_BEDROCK",
+  );
   assert.ok(!/gw\.corp|sk-secret|\/bin\/key/.test(claude));
   assert.equal(
-    lanesRow(parseConfig("agent: { tool: codex }\n"), setup).detail,
+    lanesRow(parseConfig("agent: { tool: codex }\n"), setup, {}).detail,
     "lanes start clean · codex config.toml kept (provider corp, profile work), 2 MCP servers and 1 plugin off",
   );
-  assert.equal(lanesRow(parseConfig("agent: { tool: codex }\n"), NO_SETUP).detail, "lanes start clean · codex config.toml kept");
+  assert.equal(lanesRow(parseConfig("agent: { tool: codex }\n"), NO_SETUP, {}).detail, "lanes start clean · codex config.toml kept");
+  assert.equal(
+    lanesRow(parseConfig("agent: { tool: codex }\n"), { ...NO_SETUP, codex: { ...NO_SETUP.codex, ignored: true } }, {}).detail,
+    "lanes start clean · codex config.toml ignored (agent.command)",
+  );
 });
 
 test("doctor: by default nothing of the app runs; --app tries prepare/start/health/stop; only --reset runs the reset", async () => {

@@ -304,12 +304,18 @@ export function browserRow(cfg: Pick<Config, "browser">, probe?: Probe): Row {
 
 /**
  * ADR 0039: whether lane sessions start clean or with the person's own setup. ADR 0041: and the provider a clean lane
- * keeps (key names only, never a value). Said, never a failure.
+ * keeps (key names only, never a value): from Kitchen's own env (`env`) or the person's settings. Said, never a failure.
  */
-export const lanesRow = (cfg: Pick<Config, "agent">, setup: LaneSetup = readLaneSetup()): Row => ({
+export const lanesRow = (
+  cfg: Pick<Config, "agent">,
+  setup: LaneSetup = readLaneSetup(process.env, cfg.agent.command),
+  env: NodeJS.ProcessEnv = process.env,
+): Row => ({
   what: "lanes",
   state: "set",
-  detail: cfg.agent.personal_setup ? "lanes load your personal setup (agent.personal_setup)" : `lanes start clean · ${providerWords(cfg.agent.tool, setup)}`,
+  detail: cfg.agent.personal_setup
+    ? "lanes load your personal setup (agent.personal_setup)"
+    : `lanes start clean · ${providerWords(cfg.agent.tool, setup, env)}`,
 });
 
 /** Another doctor holds the repo's doctor lock. */

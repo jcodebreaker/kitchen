@@ -22,6 +22,9 @@ import { TRIAGE_TOOLS, triageCommand } from "./triage.ts";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "kitchen-inbox-"));
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
+// ADR 0041: hermetic: lanes read no Claude settings or codex config.toml of the person running the tests.
+process.env.CLAUDE_CONFIG_DIR = fs.mkdtempSync(path.join(root, "claude-"));
+process.env.CODEX_HOME = fs.mkdtempSync(path.join(root, "codex-"));
 let n = 0;
 const repo = () => {
   const r = path.join(root, `r${++n}`);
