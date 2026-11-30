@@ -217,6 +217,8 @@ test("the dashboard says Finishing once a lane's session is over and before fini
 
 test("stream lines: claude's API error message is not work; the API ending a session is told from claude and codex (ADR 0037)", () => {
   assert.ok(!workLine(API_ERROR_LINE));
+  const overflow = JSON.stringify({ ...JSON.parse(API_ERROR_LINE), api_error: "message_over_context_limit", error: "invalid_request" });
+  assert.ok(workLine(overflow), "a job-caused API error is the job's: its session spends a try, never loops");
   assert.equal(apiLost(API_ERROR_RESULT), "API Error: Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED)");
   assert.equal(apiLost('{"type":"turn.failed","error":{"message":"stream disconnected before completion"}}'), "stream disconnected before completion");
   assert.equal(apiLost(API_ERROR_LINE), null);

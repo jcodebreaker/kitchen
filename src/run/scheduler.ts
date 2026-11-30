@@ -146,8 +146,10 @@ export function laneWords(line: string): string | null {
  */
 export function workLine(line: string): boolean {
   try {
-    const e = JSON.parse(line) as { type?: unknown; is_api_error_message?: unknown };
-    if (e.type === "assistant" && e.is_api_error_message === true) return false;
+    const e = JSON.parse(line) as ApiError & { type?: unknown; is_api_error_message?: unknown };
+    // ADR 0037 §1: an API error message whose cause is the API's or the account's is not work; one that is the job's
+    // (a context that overflows) is, so its session takes the normal path and spends a try rather than looping.
+    if (e.type === "assistant" && e.is_api_error_message === true) return !claudeLost(e);
     return e.type === "assistant" || e.type === "user" || e.type === "item.started" || e.type === "item.completed";
   } catch {
     return false;
