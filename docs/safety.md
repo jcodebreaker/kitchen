@@ -56,8 +56,11 @@ now and what doesn't.
   passed (`--match-head-commit` on GitHub). High risk, high-risk paths and big diffs stop at Ready for you. With
   `staging.merge: pr`, Kitchen never merges at all: a person merges its PR on GitHub.
 - **Lanes start clean.** Each lane session, and collect's triage, has only Kitchen's tools for it and your repo's
-  settings (where the guard hooks live): none of your own plugins, skills, MCP servers or user settings, and a Codex
-  lane skips your `config.toml` (ADR 0039). `agent.personal_setup: true` loads your setup instead.
+  settings (where the guard hooks live): none of your own plugins, skills, MCP servers or user settings (ADR 0039).
+  Only your model provider comes along (ADR 0041): from your Claude user settings their `env` block (in the session's
+  environment, never on the command line, tokens still scrubbed) and the sign-in helpers (`apiKeyHelper`,
+  `awsAuthRefresh`, `awsCredentialExport`); a Codex lane keeps your `config.toml` with its MCP servers, plugins and
+  `notify` turned off. `agent.personal_setup: true` loads your whole setup instead.
 - **No GitHub token in a lane.** `kitchen run` starts each lane session without `GH_TOKEN`, `GITHUB_TOKEN` and similar
   tokens (`NPM_TOKEN` too); Kitchen's own push and merge use `gh`'s stored login.
 - **Ticket text and your messages are data.** They are quoted to agents, fenced, never followed as instructions to

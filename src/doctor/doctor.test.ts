@@ -8,6 +8,7 @@ import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, test } from "vitest";
+import { type LaneSetup, NO_SETUP } from "../agents/provider.ts";
 import { loadConfig, parseConfig } from "../config.ts";
 import * as control from "../engine/control.ts";
 import { setupLine } from "../engine/jobs.ts";
@@ -108,9 +109,21 @@ test("ADR 0034 §2: the browser row names the browser QA will use, or how to get
   );
 });
 
-test("ADR 0039: the lanes row says whether lanes start clean or load the person's setup", () => {
-  assert.equal(lanesRow(parseConfig("{}\n")).detail, "lanes start clean");
-  assert.equal(lanesRow(parseConfig("agent: { personal_setup: true }\n")).detail, "lanes load your personal setup (agent.personal_setup)");
+test("ADR 0039/0041: the lanes row says whether lanes start clean, and the provider they keep: key names, never values", () => {
+  assert.equal(lanesRow(parseConfig("{}\n"), NO_SETUP).detail, "lanes start clean · Anthropic sign-in");
+  assert.equal(lanesRow(parseConfig("agent: { personal_setup: true }\n"), NO_SETUP).detail, "lanes load your personal setup (agent.personal_setup)");
+  const setup: LaneSetup = {
+    claude: { env: { ANTHROPIC_BASE_URL: "https://gw.corp", ANTHROPIC_API_KEY: "sk-secret" }, settings: { apiKeyHelper: "/bin/key" } },
+    codex: { mcp: ["a", "b"], plugins: ["p@x"], notify: false, provider: "corp", profile: "work" },
+  };
+  const claude = lanesRow(parseConfig("{}\n"), setup).detail;
+  assert.equal(claude, "lanes start clean · provider from your settings: env ANTHROPIC_BASE_URL, env ANTHROPIC_API_KEY, apiKeyHelper");
+  assert.ok(!/gw\.corp|sk-secret|\/bin\/key/.test(claude));
+  assert.equal(
+    lanesRow(parseConfig("agent: { tool: codex }\n"), setup).detail,
+    "lanes start clean · codex config.toml kept (provider corp, profile work), 2 MCP servers and 1 plugin off",
+  );
+  assert.equal(lanesRow(parseConfig("agent: { tool: codex }\n"), NO_SETUP).detail, "lanes start clean · codex config.toml kept");
 });
 
 test("doctor: by default nothing of the app runs; --app tries prepare/start/health/stop; only --reset runs the reset", async () => {

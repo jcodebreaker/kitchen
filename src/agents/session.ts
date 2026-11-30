@@ -12,11 +12,14 @@ import { type Owner, ownerAlive, sameProcess } from "../lock.ts";
  * Kitchen's guard hooks live, and settings.local.json) and no MCP servers, user plugins, skills or slash commands.
  * `personal` (agent.personal_setup) keeps the person's setup; the tool list stays either way. `--tools` and
  * `--setting-sources` take several values: the caller keeps the prompt right after `-p` and a flag after these.
+ * ADR 0041: `signIn`, the sign-in helpers of the person's user settings (apiKeyHelper, …), comes back through
+ * `--settings`; their `env` block goes in the session's env (claudeLaneEnv), never on the command line.
  */
-export const claudeScope = (tools: string[], personal: boolean): string[] => [
+export const claudeScope = (tools: string[], personal: boolean, signIn: Record<string, string> = {}): string[] => [
   "--tools",
   tools.join(","),
   ...(personal ? [] : ["--setting-sources", "project,local", "--strict-mcp-config", "--disable-slash-commands"]),
+  ...(personal || !Object.keys(signIn).length ? [] : ["--settings", JSON.stringify(signIn)]),
 ];
 
 /** How long a session may live after its final line. */
