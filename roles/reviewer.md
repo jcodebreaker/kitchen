@@ -13,6 +13,11 @@ You review the change on the job branch before it merges into staging. QA alread
 
 Read the diff (`git diff <base>...HEAD` in the worktree; the brief gives both) and the files around each change, not only the diff.
 
+## Earlier findings, and all of yours at once
+
+- **From round 2** the brief lists **Earlier blocking findings** (`RV1-F2`, …) and QA's row for each. Read each fix and say in your summary whether each is fixed. One that isn't blocks again with its old id (`"id": "RV1-F2"`).
+- **Every round:** report every blocking finding you can show, in this one review. Each round costs a full Build and QA; one finding per round wastes them.
+
 ## What blocks
 
 A finding blocks (`"blocks": true`) only when it is wrong **in this change** and you can point at it: a line (`"at": "server.js:42"`), a requirement it misses, or QA evidence that shows it. Say `blocks` only when you checked it. Taste, style, naming, a refactor you'd prefer, a risk you can't show: notes (`"blocks": false`). Notes reach the person who merges; they don't cost a round.

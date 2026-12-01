@@ -4,7 +4,20 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, test } from "vitest";
 import { findingText } from "../inbox/findings.ts";
-import { criteriaOf, givenOf, leftOutOf, matchPath, parseIntake, type QaFinding, type QaVerdict, qaDir, readQa, readReview, reviewFile } from "./lanes.ts";
+import {
+  criteriaOf,
+  givenOf,
+  leftOutOf,
+  matchPath,
+  parseIntake,
+  type QaFinding,
+  type QaVerdict,
+  qaDir,
+  readQa,
+  readReview,
+  reviewChecks,
+  reviewFile,
+} from "./lanes.ts";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "kitchen-lanes-"));
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -227,6 +240,66 @@ test("the review: it blocks exactly when a finding does; a blocking finding need
   assert.equal((readReview(job, 1) as { verdict: string }).verdict, "BLOCKING");
   fs.writeFileSync(reviewFile(job, 1), JSON.stringify({ findings: [{ blocks: true }] }));
   assert.ok("refused" in readReview(job, 1));
+});
+
+test("ADR 0044: every earlier blocking review finding is a required QA row RV<round>-<id>, counted like a criterion", () => {
+  const job = path.join(root, "job-rv");
+  const qa = qaDir(job, 3);
+  fs.mkdirSync(qa, { recursive: true });
+  const crit = [{ id: "C1", text: "renew", check: "http" as const }];
+  const review = (round: number, findings: unknown[]) => {
+    fs.mkdirSync(path.dirname(reviewFile(job, round)), { recursive: true });
+    fs.writeFileSync(reviewFile(job, round), JSON.stringify({ summary: "", findings }));
+  };
+  review(1, [
+    { id: "F1", blocks: true, at: "server.js:8", why: "a returned loan renews" },
+    { id: "F2", blocks: false, why: "naming" },
+  ]);
+  // Round 2 blocks on a new finding and on F1 again, under its old id: one check, not two.
+  review(2, [
+    { id: "F1", blocks: true, why: "the librarian can renew for anyone" },
+    { id: "RV1-F1", blocks: true, why: "still renews" },
+  ]);
+  review(3, [{ id: "F9", blocks: true, why: "this round's: not checked until round 4" }]);
+  assert.deepEqual(
+    reviewChecks(job, 3).map((x) => x.id),
+    ["RV1-F1", "RV2-F1"],
+  );
+  // Two findings in one review that read as the same id are two checks.
+  review(3, [
+    { id: "F 9", blocks: true, why: "one" },
+    { id: "f-9", blocks: true, why: "two" },
+  ]);
+  assert.deepEqual(
+    reviewChecks(job, 4).map((x) => x.id),
+    ["RV1-F1", "RV2-F1", "RV3-F-9", "RV3-F-9-2"],
+  );
+  assert.deepEqual(reviewChecks(job, 1), [], "round 1 has no earlier review");
+  fs.writeFileSync(path.join(qa, "c1.txt"), "ok");
+  fs.writeFileSync(path.join(qa, "rv.txt"), "ok");
+  const write = (rows: unknown[], verdict = "PASS") => fs.writeFileSync(path.join(qa, "verdict.json"), JSON.stringify({ verdict, criteria: rows }));
+  const c1 = { id: "C1", result: "PASS", evidence: ["c1.txt"] };
+  write([c1, { id: "RV1-F1", result: "PASS", evidence: ["rv.txt"] }]);
+  assert.match(String((readQa(job, 3, crit, { strict: true }) as { refused: string }).refused), /no row for RV2-F1/);
+  // Read leniently (the Report, the dashboard), a verdict written before RV rows still reads; the rows it has count.
+  assert.equal((readQa(job, 3, crit) as QaVerdict).verdict, "PASS");
+  write([c1]);
+  assert.equal((readQa(job, 3, crit) as QaVerdict).verdict, "PASS", "an old verdict with no RV rows");
+  write([c1, { id: "RV1-F1", result: "FAIL", evidence: ["rv.txt"] }], "FAIL");
+  assert.equal((readQa(job, 3, crit) as QaVerdict).verdict, "FAIL", "an RV row present counts");
+  write([c1, { id: "rv1-f1", result: "PASS", evidence: ["rv.txt"] }, { id: "RV2-F1", result: "PASS", evidence: [] }]);
+  assert.match(String((readQa(job, 3, crit) as { refused: string }).refused), /RV2-F1 cites no evidence/);
+  write([c1, { id: "RV1-F1", result: "PASS", evidence: ["rv.txt"] }, { id: "RV2-F1", result: "PASS", evidence: ["rv.txt"] }]);
+  assert.equal((readQa(job, 3, crit) as QaVerdict).verdict, "PASS");
+  write([c1, { id: "RV1-F1", result: "FAIL", evidence: ["rv.txt"] }, { id: "RV2-F1", result: "PASS", evidence: ["rv.txt"] }]);
+  assert.match(String((readQa(job, 3, crit) as { refused: string }).refused), /verdict PASS, but a criterion's row is FAIL/);
+  write([c1, { id: "RV1-F1", result: "FAIL", evidence: ["rv.txt"] }, { id: "RV2-F1", result: "PASS", evidence: ["rv.txt"] }], "FAIL");
+  assert.equal((readQa(job, 3, crit) as QaVerdict).verdict, "FAIL");
+  write([c1, { id: "RV1-F1", result: "PASS", evidence: ["rv.txt"] }, { id: "RV2-F1", result: "NOT_RUN", why: "seed", evidence: ["rv.txt"] }], "FAIL");
+  assert.equal((readQa(job, 3, crit) as QaVerdict).verdict, "INCOMPLETE");
+  // A check has no review: no RV rows needed.
+  write([c1]);
+  assert.equal((readQa(job, 3, crit, { check: true }) as QaVerdict).verdict, "PASS");
 });
 
 test("high_paths globs", () => {

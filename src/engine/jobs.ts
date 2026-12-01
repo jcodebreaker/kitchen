@@ -45,6 +45,7 @@ import {
   readQa,
   readReview,
   regressDir,
+  reviewChecks,
   reviewFile,
 } from "./lanes.ts";
 import {
@@ -417,6 +418,8 @@ function redriveNote(dir: string, job: Job, ticketOnly = false): string {
       "",
       qa.criteria.map((c) => `- ${c.id}: ${c.note} (${c.evidence.join(", ")})`).join("\n"),
       "",
+      "The review findings to check (below, when there are any) are the exception: drive each one's exact case, not the way an earlier round checked it.",
+      "",
     ].join("\n");
   }
   return "";
@@ -525,6 +528,7 @@ function brief(
     lane === "qa" && !isCheck(job) && !job.qaRetry ? redriveNote(dir, job, cfg.qa.scope === "ticket") : "",
     lane === "qa" && job.qaRetry ? retryNote(dir, job.qaRetry) : "",
     lane === "qa" && isCheck(job) ? checkNote(cfg, job, qd) : "",
+    (lane === "qa" || ((lane === "build" || lane === "review") && !job.catchUps)) && !isCheck(job) ? findingsNote(dir, job, lane) : "",
     o.map ?? "",
     lane === "review" ? qaSummary(dir, job) : "",
     o.skills,
@@ -532,6 +536,21 @@ function brief(
     ...lenses,
   ];
   return `${lines.filter((l) => l !== "").join("\n")}\n`;
+}
+
+/**
+ * ADR 0044: earlier reviews' blocking findings, each a QA row (`RV<round>-<id>`). Build keeps each fixed, QA shows each
+ * fixed by driving its exact case, review reads each fix and says whether it holds.
+ */
+function findingsNote(dir: string, job: Job, lane: Lane): string {
+  const rv = reviewChecks(dir, job.round);
+  if (!rv.length) return "";
+  const list = rv.map((x) => `- ${x.id}${x.at ? ` (${x.at})` : ""}: ${x.why}`).join("\n");
+  if (lane === "build")
+    return `## Review findings QA checks\n\nEvery earlier blocking review finding is a QA check under this id, every round to the end of the job: keep each fixed. For one about behaviour, see it fail first (a test that fails, or the steps against the app) and say how in your final line (\`seen failing: ${rv[0].id} by …\`).\n\n${list}\n`;
+  if (lane === "review")
+    return `## Earlier blocking findings\n\nEarlier reviews blocked on these; QA's verdict (below) has a row for each, with its evidence. Read each fix and say in your summary whether each is fixed. One that isn't blocks again with its old id (\`${rv[0].id}\`).\n\n${list}\n`;
+  return `## Review findings to check\n\nEarlier reviews blocked on these. Each is a required row in verdict.json with its id, like a criterion (Kitchen refuses a verdict without it): drive the exact case it names (the input, the user, the state) through the app, not the criterion's usual path, and read the result back. A finding the app can't show (a missing index, a race): run the test Build added for it and cite that run's output. A finding about the code, the map or the data rather than behaviour (a weakened recipe, an edited old migration, a seed that hands QA its answer): cite a capture of the diff or file that shows it fixed (\`git show …\` saved to \`${rv[0].id.toLowerCase()}-diff.txt\`), never NOT_RUN for that reason.\n\n${list}\n`;
 }
 
 /** ADR 0029 §2, ADR 0036: the QA brief when it runs again after a round it couldn't finish: everything, on fresh data. */
@@ -1133,26 +1152,20 @@ async function finishLane(repo: string, id: string, key?: string): Promise<Finis
       // ADR 0028 amendment: KEEP: no ends here, verified and not merged; the branch stays for `kitchen promote`.
       if (job.keep === false) {
         const head = (await revParse(repo, job.branch)) ?? "";
-        return moveOn(
-          repo,
-          job,
-          "done",
-          `${job.id}  QA PASS (${qa.criteria.length} criteria) → done: ${VERIFIED_WORDS} (KEEP: no; kitchen promote ${job.id} merges it)`,
-          {
-            patch: (j) => {
-              if (ad.sha) j.mapCommits = [...(j.mapCommits ?? []), ad.sha];
-              if (ad.skipped) j.mapSkipped = ad.skipped;
-              j.verified = { words: VERIFIED_WORDS, head, at: new Date().toISOString() };
-            },
+        return moveOn(repo, job, "done", `${job.id}  QA PASS (${passCount(qa)}) → done: ${VERIFIED_WORDS} (KEEP: no; kitchen promote ${job.id} merges it)`, {
+          patch: (j) => {
+            if (ad.sha) j.mapCommits = [...(j.mapCommits ?? []), ad.sha];
+            if (ad.skipped) j.mapSkipped = ad.skipped;
+            j.verified = { words: VERIFIED_WORDS, head, at: new Date().toISOString() };
           },
-        );
+        });
       }
       const kept = [
         ad.sha ? `map ${ad.files.join(", ")} committed (${ad.sha.slice(0, 7)})` : "",
         ad.note ?? "",
         ad.skipped ? skippedLine(ad.skipped) : "",
       ].filter(Boolean);
-      return moveOn(repo, job, "review", `${job.id}  QA PASS (${qa.criteria.length} criteria)${kept.map((k) => ` · ${k}`).join("")} → review`, {
+      return moveOn(repo, job, "review", `${job.id}  QA PASS (${passCount(qa)})${kept.map((k) => ` · ${k}`).join("")} → review`, {
         patch: (j) => {
           if (ad.sha) j.mapCommits = [...(j.mapCommits ?? []), ad.sha];
           if (ad.skipped) j.mapSkipped = ad.skipped;
@@ -1187,6 +1200,13 @@ async function finishLane(repo: string, id: string, key?: string): Promise<Finis
   // ADR 0018: a catch-up's review reads only what changed since this head.
   await updateJob(repo, job.id, (j) => ({ ...j, reviewed: { head: head as string, round: j.round } }));
   return mergeOrHold(repo, cfg, job, head as string);
+}
+
+/** What a QA PASS checked: the criteria, and the earlier review findings (ADR 0044) when there are any. Pure. */
+function passCount(qa: QaVerdict): string {
+  const c = qa.criteria.filter((r) => /^C\d+$/.test(r.id)).length;
+  const rv = qa.criteria.filter((r) => r.id.startsWith("RV")).length;
+  return `${c} criteria${rv ? `, ${rv} review finding${rv === 1 ? "" : "s"}` : ""}`;
 }
 
 /** ADR 0029 §2: the criteria QA couldn't test, and why for each ("C2: the seed has no members; C4: …"). */
