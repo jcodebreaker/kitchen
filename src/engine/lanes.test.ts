@@ -265,13 +265,28 @@ test("ADR 0044: every earlier blocking review finding is a required QA row RV<ro
     reviewChecks(job, 3).map((x) => x.id),
     ["RV1-F1", "RV2-F1"],
   );
+  // Two findings in one review that read as the same id are two checks.
+  review(3, [
+    { id: "F 9", blocks: true, why: "one" },
+    { id: "f-9", blocks: true, why: "two" },
+  ]);
+  assert.deepEqual(
+    reviewChecks(job, 4).map((x) => x.id),
+    ["RV1-F1", "RV2-F1", "RV3-F-9", "RV3-F-9-2"],
+  );
   assert.deepEqual(reviewChecks(job, 1), [], "round 1 has no earlier review");
   fs.writeFileSync(path.join(qa, "c1.txt"), "ok");
   fs.writeFileSync(path.join(qa, "rv.txt"), "ok");
   const write = (rows: unknown[], verdict = "PASS") => fs.writeFileSync(path.join(qa, "verdict.json"), JSON.stringify({ verdict, criteria: rows }));
   const c1 = { id: "C1", result: "PASS", evidence: ["c1.txt"] };
   write([c1, { id: "RV1-F1", result: "PASS", evidence: ["rv.txt"] }]);
-  assert.match(String((readQa(job, 3, crit) as { refused: string }).refused), /no row for RV2-F1/);
+  assert.match(String((readQa(job, 3, crit, { strict: true }) as { refused: string }).refused), /no row for RV2-F1/);
+  // Read leniently (the Report, the dashboard), a verdict written before RV rows still reads; the rows it has count.
+  assert.equal((readQa(job, 3, crit) as QaVerdict).verdict, "PASS");
+  write([c1]);
+  assert.equal((readQa(job, 3, crit) as QaVerdict).verdict, "PASS", "an old verdict with no RV rows");
+  write([c1, { id: "RV1-F1", result: "FAIL", evidence: ["rv.txt"] }], "FAIL");
+  assert.equal((readQa(job, 3, crit) as QaVerdict).verdict, "FAIL", "an RV row present counts");
   write([c1, { id: "rv1-f1", result: "PASS", evidence: ["rv.txt"] }, { id: "RV2-F1", result: "PASS", evidence: [] }]);
   assert.match(String((readQa(job, 3, crit) as { refused: string }).refused), /RV2-F1 cites no evidence/);
   write([c1, { id: "RV1-F1", result: "PASS", evidence: ["rv.txt"] }, { id: "RV2-F1", result: "PASS", evidence: ["rv.txt"] }]);

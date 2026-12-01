@@ -296,8 +296,11 @@ test("ADR 0036: an incomplete round runs all of QA again: the brief says so, and
   assert.match(f.line, /QA couldn't test C2 \(the seed has no todos\) → qa again on everything, on fresh seed data \(round 2\)/);
   assert.deepEqual(findJob(r, id).qaRetry, { from: 1, ids: ["C2"], reset: true });
   assert.equal(fs.existsSync(path.join(qaDir(jobDirOf(r, id), 2), "from-round-1")), false, "nothing carried");
+  // ADR 0044: a check has no review: even a stray review.json gives its QA no findings to check.
+  fs.writeFileSync(reviewFile(jobDirOf(r, id), 1), JSON.stringify({ findings: [{ id: "F1", blocks: true, why: "stray" }] }));
   const s = await open(r, id, "qa");
   const brief = fs.readFileSync(s.brief, "utf8");
+  assert.doesNotMatch(brief, /^## Review findings to check/m);
   assert.match(brief, /Round 1's QA couldn't test C2 \(the seed has no todos\)/);
   assert.match(brief, /Drive every criterion again/);
   const d = qaDir(jobDirOf(r, id), 2);

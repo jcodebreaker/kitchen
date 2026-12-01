@@ -290,7 +290,8 @@ export const goodEvidence = (dir: string, f: string) => {
  * renders. A row's `given` read-back and the captures' stamps are information only (ADR 0036): never a refusal.
  *
  * ADR 0044: a job's QA (not a check's) also needs an `RV<round>-<id>` row for every earlier blocking review finding
- * (reviewChecks): required and counted like a criterion.
+ * (reviewChecks), counted like a criterion. Only `strict` requires one; elsewhere a verdict written before them still
+ * reads, and the RV rows it has count.
  */
 export function readQa(jobDir: string, round: number, criteria: Criterion[], o: { check?: boolean; strict?: boolean } = {}): QaVerdict | { refused: string } {
   const dir = qaDir(jobDir, round);
@@ -301,7 +302,7 @@ export function readQa(jobDir: string, round: number, criteria: Criterion[], o: 
     return { refused: `no readable ${path.relative(jobDir, qaVerdictFile(jobDir, round))}: ${(e as Error).message.split("\n")[0]}` };
   }
   const v = raw as { verdict?: unknown; criteria?: unknown; findings?: unknown; blocked?: unknown; evidence?: unknown };
-  const required: { id: string; check?: CheckKind }[] = o.check ? criteria : [...criteria, ...reviewChecks(jobDir, round)];
+  const rv = o.check ? [] : reviewChecks(jobDir, round);
   const said = String(v.verdict ?? "").toUpperCase();
   if (said === "BLOCKED") {
     const blocked = String(v.blocked ?? "").trim();
@@ -309,7 +310,7 @@ export function readQa(jobDir: string, round: number, criteria: Criterion[], o: 
     const ev = Array.isArray(v.evidence) ? v.evidence.map(String) : [];
     const bad = ev.find((f) => !goodEvidence(dir, f));
     if (bad) return { refused: `BLOCKED: evidence ${bad} is missing, empty or outside the QA folder` };
-    const rows = required.map((c): QaRow => ({ id: c.id, result: "NOT_RUN", evidence: ev, note: "", why: blocked }));
+    const rows = [...criteria, ...rv].map((c): QaRow => ({ id: c.id, result: "NOT_RUN", evidence: ev, note: "", why: blocked }));
     return { verdict: "INCOMPLETE", criteria: rows, findings: [], blocked, evidence: ev };
   }
   if (!Array.isArray(v.criteria)) return { refused: "verdict.json needs a criteria array" };
@@ -330,6 +331,7 @@ export function readQa(jobDir: string, round: number, criteria: Criterion[], o: 
     if (res === "NOT_RUN" && !why) return { refused: `${id} is NOT_RUN: say why in why (the seed, a service down, the app won't start)` };
     rows.push({ id, result: res as QaRow["result"], evidence, note: String(r.note ?? ""), ...(res === "NOT_RUN" ? { why } : {}), ...rowGiven(r) });
   }
+  const required: { id: string; check?: CheckKind }[] = [...criteria, ...rv.filter((x) => o.strict || rows.some((r) => r.id === x.id))];
   for (const c of required) {
     const row = rows.find((r) => r.id === c.id);
     if (!row) return { refused: `no row for ${c.id}` };
@@ -561,20 +563,25 @@ export function readReview(jobDir: string, round: number): Review | { refused: s
 export type ReviewCheck = { id: string; round: number; at?: string; why: string };
 /**
  * ADR 0044: every blocking finding of every review before `round`, read from the review.json files (nothing stored),
- * as `RV<round>-<finding id>`. The list only grows. A finding that blocks again under its old RV id stays one check.
+ * as `RV<round>-<finding id>`. The list only grows. A finding that blocks again under its old RV id stays one check;
+ * two in one review that read as the same id get a suffix (`RV1-F1-2`).
  */
 export function reviewChecks(jobDir: string, round: number): ReviewCheck[] {
   const out = new Map<string, ReviewCheck>();
   for (let r = 1; r < round; r++) {
     const rv = readReview(jobDir, r);
     if (!("findings" in rv) || rv.verdict !== "BLOCKING") continue;
+    const mine = new Set<string>();
     for (const f of rv.findings.filter((x) => x.blocks)) {
       const fid =
         f.id
           .toUpperCase()
           .replace(/[^A-Z0-9]+/g, "-")
           .replace(/^-|-$/g, "") || "F";
-      const id = /^RV\d+-/.test(fid) ? fid : `RV${r}-${fid}`;
+      const base = /^RV\d+-/.test(fid) ? fid : `RV${r}-${fid}`;
+      let id = base;
+      for (let k = 2; mine.has(id); k++) id = `${base}-${k}`;
+      mine.add(id);
       out.set(id, { id, round: out.get(id)?.round ?? r, ...(f.at ? { at: f.at } : {}), why: f.why });
     }
   }

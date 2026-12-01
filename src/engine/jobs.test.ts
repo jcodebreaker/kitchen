@@ -8,7 +8,7 @@ import path from "node:path";
 import { afterAll, test } from "vitest";
 import { report, stageLabel } from "../cli/commands.ts";
 import { loadConfig } from "../config.ts";
-import { checkingOf, snapshot, waitingOf } from "../dashboard/data.ts";
+import { checkingOf, critOf, snapshot, waitingOf } from "../dashboard/data.ts";
 import { listItems } from "../inbox/store.ts";
 import { readLedger } from "../ledger/append.ts";
 import { appDown, appUp } from "../qa/app.ts";
@@ -191,8 +191,17 @@ test("ADR 0044: a blocking review finding becomes a QA row RV<round>-<id>: QA's 
   await open(r, id, "qa");
   verdict([{ id: "RV1-F1", result: "FAIL", evidence: ["c1.txt"], note: "still lower-case on the second line" }], "FAIL");
   assert.match((await fin(r, id)).line, /QA FAIL RV1-F1 → build \(round 3\)/);
+  assert.deepEqual(
+    critOf(dirOf(r, id), 2).map((c) => [c.id, c.st]),
+    [
+      ["C1", "ok"],
+      ["RV1-F1", "bad"],
+    ],
+    "the dashboard card shows the finding's row",
+  );
   const b = await open(r, id, "build");
   assert.match(fs.readFileSync(b.brief, "utf8"), /Round 2: QA FAILED[\s\S]*RV1-F1: still lower-case/);
+  assert.match(fs.readFileSync(b.brief, "utf8"), /## Review findings QA checks[\s\S]*seen failing: RV1-F1 by[\s\S]*- RV1-F1 \(app\.txt:4\)/);
   fs.writeFileSync(path.join(b.cwd, "app.txt"), "one\ntwo\nthree\nFOUR\n");
   g(b.cwd, "commit", "-qam", "upper");
   await fin(r, id);
@@ -203,7 +212,7 @@ test("ADR 0044: a blocking review finding becomes a QA row RV<round>-<id>: QA's 
     path.join(d3, "verdict.json"),
     JSON.stringify({ verdict: "PASS", criteria: ["C1", "RV1-F1"].map((x) => ({ id: x, result: "PASS", evidence: ["c1.txt"], note: "x" })) }),
   );
-  assert.match((await fin(r, id)).line, /QA PASS/);
+  assert.match((await fin(r, id)).line, /QA PASS \(1 criteria, 1 review finding\)/);
   const rb = fs.readFileSync((await open(r, id, "review")).brief, "utf8");
   assert.match(rb, /## Earlier blocking findings[\s\S]*- RV1-F1 \(app\.txt:4\)[\s\S]*## QA's verdict: PASS[\s\S]*- RV1-F1 PASS/);
 });
@@ -330,7 +339,12 @@ test("two jobs on one file run at once; the one that conflicts is rebuilt on sta
     JSON.stringify({ verdict: "PASS", criteria: [{ id: "C1", result: "PASS", evidence: ["c1.txt"], note: "x" }] }),
   );
   await fin(r, b);
+  // ADR 0044: a catch-up's review reads only the resolution: no earlier findings to re-check (here, one made up).
+  const was = fs.readFileSync(reviewFile(dirOf(r, b), 1), "utf8");
+  fs.writeFileSync(reviewFile(dirOf(r, b), 1), JSON.stringify({ findings: [{ id: "F1", blocks: true, why: "made up" }] }));
   const rb = fs.readFileSync((await open(r, b, "review")).brief, "utf8");
+  fs.writeFileSync(reviewFile(dirOf(r, b), 1), was);
+  assert.doesNotMatch(rb, /^## Earlier blocking findings/m);
   assert.match(rb, new RegExp(`A catch-up: review what changed since the last review[\\s\\S]*git diff ${reviewed} `));
   fs.writeFileSync(reviewFile(dirOf(r, b), 2), JSON.stringify({ summary: "ok", findings: [] }));
   assert.match((await fin(r, b)).line, /merged into staging/);

@@ -9,7 +9,7 @@ import { readControl } from "../engine/control.ts";
 import { type FailKind, failureOf } from "../engine/diagnose.ts";
 import { diffSize } from "../engine/git.ts";
 import { heartbeatFile, IN_SESSION_MS, syncPrs } from "../engine/jobs.ts";
-import { claimOf, criteriaOf, leftOutOf, readIntake, readQa, readReview } from "../engine/lanes.ts";
+import { claimOf, criteriaOf, leftOutOf, readIntake, readQa, readReview, reviewChecks } from "../engine/lanes.ts";
 import { BY_YOU_STOPPED, isActive, isCheck, type Job, PR_OPEN_WORDS, pausedByYou, prOpen, promotable, type Stage } from "../engine/machine.ts";
 import { type Plan, planWave } from "../engine/plan.ts";
 import { JOB_ID, jobDirOf, scanJobs } from "../engine/store.ts";
@@ -143,7 +143,7 @@ export function waitsOf(j: Job, dir: string): Waits | null {
 
 /** `skip`: ADR 0029 §2, QA couldn't test it ("not tested", with why): muted, never a fail. */
 export type Crit = { id: string; text: string; st: "ok" | "bad" | "wait" | "skip"; e: string };
-/** The job's criteria (intake's) with QA's latest results. */
+/** The job's criteria (intake's), and earlier blocking review findings (ADR 0044), with QA's latest results. */
 export function critOf(dir: string, round: number, o: { check?: boolean } = {}): Crit[] {
   const crit = criteriaOf(dir);
   let rows: { id: string; result: string; note: string; evidence: string[]; why?: string }[] = [];
@@ -151,11 +151,13 @@ export function critOf(dir: string, round: number, o: { check?: boolean } = {}):
     const qa = readQa(dir, r, crit, o);
     if ("criteria" in qa) rows = qa.criteria;
   }
-  return crit.map((c) => {
+  // ADR 0044: each earlier blocking review finding is a QA row too.
+  const rv = o.check ? [] : reviewChecks(dir, round).map((x) => ({ id: x.id, text: `review finding${x.at ? ` at ${x.at}` : ""}: ${x.why}` }));
+  return [...crit.map((c) => ({ id: c.id, text: `${claimOf(c)} (${c.check})` })), ...rv].map((c) => {
     const r = rows.find((x) => x.id === c.id);
     return {
       id: c.id,
-      text: `${claimOf(c)} (${c.check})`,
+      text: c.text,
       st: !r ? "wait" : r.result === "PASS" ? "ok" : r.result === "NOT_RUN" ? "skip" : "bad",
       e: !r
         ? ""

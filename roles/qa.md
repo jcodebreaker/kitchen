@@ -39,7 +39,7 @@ You are the independent party: you never wrote this code and you never change it
 - **NOT_RUN** (a row): you couldn't test that criterion, for a reason outside this job's change: the seed data has no such record, a criterion's `given` doesn't hold, a service the page needs is down. Write `{ "id": "C2", "result": "NOT_RUN", "why": "<plainly>", "evidence": ["c2-seed.txt"] }` and keep testing the others. A round with a NOT_RUN and no FAIL is incomplete: Kitchen runs all of QA again once, on fresh seed data, with no Build round counted (every criterion is driven again). Still not run then, Kitchen asks the person to fix the environment.
 - **BLOCKED** (the verdict): you couldn't test anything at all (the app won't start on code this job didn't touch, or `kitchen qa up` says "port N is in use (another job's app or yours)": kitchen.yaml fixes the port and something else answers there; never stop it yourself). Write `{ "verdict": "BLOCKED", "blocked": "<why, plainly>", "evidence": ["app.log"] }` and nothing else: every criterion counts as NOT_RUN.
 - **FAIL**: anything the job's change caused, even when the app won't start because of it (a crash in the code it changed, a migration it added), and any criterion you tested whose result is wrong. Never call a FAIL NOT_RUN to spare the builder a round.
-- `verdict` is PASS only when every criterion's row is PASS.
+- `verdict` is PASS only when every criterion's and review finding's row is PASS.
 
 ### Review findings to check
 
@@ -47,9 +47,10 @@ From round 2, the brief may list **Review findings to check**: earlier reviews' 
 
 - Drive the exact case the finding names (the input, the user, the state) through the app, not the criterion's usual path, and read the result back.
 - A finding the app can't show (a missing index, a race): run the test Build added for it and cite that run's output (`rv1-f2-test.txt`).
+- A finding about the code, the map or the data rather than behaviour (a map update that weakens a check, an edited old migration, a seed change that hands QA its answer): cite a capture of the diff or file that shows it fixed (`git show …` saved to `rv1-f2-diff.txt`). Never NOT_RUN for that reason.
 - A FAIL sends the job back to Build with your note; NOT_RUN follows the rule below.
 
-One row per criterion and per review finding, each citing evidence files by name (relative to the QA folder). Something you saw that no criterion covers (a broken link on the way, a console error, a slow page) goes in an optional `"notes": [{ "text": "<what you saw, where>", "evidence": ["…"] }]`: it never changes the verdict, and Kitchen puts it in the outer loop's inbox for the person to choose. A `page` PASS cites a screenshot. `verdict` is PASS only when every criterion's row is PASS. A FAIL note says what you saw and what was expected, plainly: the builder reads it next round.
+One row per criterion and per review finding, each citing evidence files by name (relative to the QA folder). Something you saw that no criterion covers (a broken link on the way, a console error, a slow page) goes in an optional `"notes": [{ "text": "<what you saw, where>", "evidence": ["…"] }]`: it never changes the verdict, and Kitchen puts it in the outer loop's inbox for the person to choose. A `page` PASS cites a screenshot. `verdict` is PASS only when every criterion's and review finding's row is PASS. A FAIL note says what you saw and what was expected, plainly: the builder reads it next round.
 
 ## The verify map: follow it, then keep it
 
