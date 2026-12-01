@@ -288,6 +288,9 @@ export const goodEvidence = (dir: string, f: string) => {
  * ADR 0031: a finding's `expected`, `cause` and `severity` (findingFields). `strict` (the finish path): one that can't
  * be read refuses the verdict; elsewhere (the Report, proposing again) it is read leniently, so an older verdict still
  * renders. A row's `given` read-back and the captures' stamps are information only (ADR 0036): never a refusal.
+ *
+ * ADR 0044: a job's QA (not a check's) also needs an `RV<round>-<id>` row for every earlier blocking review finding
+ * (reviewChecks): required and counted like a criterion.
  */
 export function readQa(jobDir: string, round: number, criteria: Criterion[], o: { check?: boolean; strict?: boolean } = {}): QaVerdict | { refused: string } {
   const dir = qaDir(jobDir, round);
@@ -298,6 +301,7 @@ export function readQa(jobDir: string, round: number, criteria: Criterion[], o: 
     return { refused: `no readable ${path.relative(jobDir, qaVerdictFile(jobDir, round))}: ${(e as Error).message.split("\n")[0]}` };
   }
   const v = raw as { verdict?: unknown; criteria?: unknown; findings?: unknown; blocked?: unknown; evidence?: unknown };
+  const required: { id: string; check?: CheckKind }[] = o.check ? criteria : [...criteria, ...reviewChecks(jobDir, round)];
   const said = String(v.verdict ?? "").toUpperCase();
   if (said === "BLOCKED") {
     const blocked = String(v.blocked ?? "").trim();
@@ -305,7 +309,7 @@ export function readQa(jobDir: string, round: number, criteria: Criterion[], o: 
     const ev = Array.isArray(v.evidence) ? v.evidence.map(String) : [];
     const bad = ev.find((f) => !goodEvidence(dir, f));
     if (bad) return { refused: `BLOCKED: evidence ${bad} is missing, empty or outside the QA folder` };
-    const rows = criteria.map((c): QaRow => ({ id: c.id, result: "NOT_RUN", evidence: ev, note: "", why: blocked }));
+    const rows = required.map((c): QaRow => ({ id: c.id, result: "NOT_RUN", evidence: ev, note: "", why: blocked }));
     return { verdict: "INCOMPLETE", criteria: rows, findings: [], blocked, evidence: ev };
   }
   if (!Array.isArray(v.criteria)) return { refused: "verdict.json needs a criteria array" };
@@ -314,8 +318,11 @@ export function readQa(jobDir: string, round: number, criteria: Criterion[], o: 
     const id = String(r?.id ?? "").toUpperCase();
     const result = String(r?.result ?? "").toUpperCase();
     // C<n>: a criterion. R-<feature>[/<sub-feature>]: a map recipe that didn't hold (ADR 0035: reported, never the verdict).
-    if (!/^C\d+$/.test(id) && !/^R-[A-Z0-9][A-Z0-9-]*(\/[A-Z0-9][A-Z0-9-]*)?$/.test(id))
-      return { refused: `a row's id is C<n>, or R-<feature>[/<sub-feature>] for a broken recipe (got ${JSON.stringify(r?.id)})` };
+    // RV<round>-<finding>: an earlier review's blocking finding (ADR 0044).
+    if (!/^C\d+$/.test(id) && !/^R-[A-Z0-9][A-Z0-9-]*(\/[A-Z0-9][A-Z0-9-]*)?$/.test(id) && !/^RV\d+-[A-Z0-9][A-Z0-9-]*$/.test(id))
+      return {
+        refused: `a row's id is C<n>, or R-<feature>[/<sub-feature>] for a broken recipe, or RV<round>-<finding> for an earlier review finding (got ${JSON.stringify(r?.id)})`,
+      };
     const res = result.replace(/[ -]/g, "_");
     if (res !== "PASS" && res !== "FAIL" && res !== "NOT_RUN") return { refused: `${id}: result is PASS, FAIL or NOT_RUN` };
     const evidence = Array.isArray(r.evidence) ? r.evidence.map(String) : [];
@@ -323,7 +330,7 @@ export function readQa(jobDir: string, round: number, criteria: Criterion[], o: 
     if (res === "NOT_RUN" && !why) return { refused: `${id} is NOT_RUN: say why in why (the seed, a service down, the app won't start)` };
     rows.push({ id, result: res as QaRow["result"], evidence, note: String(r.note ?? ""), ...(res === "NOT_RUN" ? { why } : {}), ...rowGiven(r) });
   }
-  for (const c of criteria) {
+  for (const c of required) {
     const row = rows.find((r) => r.id === c.id);
     if (!row) return { refused: `no row for ${c.id}` };
     if (!row.evidence.length) return { refused: `${c.id} cites no evidence file` };
@@ -401,8 +408,8 @@ export function readQa(jobDir: string, round: number, criteria: Criterion[], o: 
         refused: `${unexplained.join(", ")} FAILED with no finding: give each failure a finding (title, seen, repro, evidence, criterion: "${unexplained[0]}")`,
       };
   }
-  // ADR 0035: only the ticket's criteria decide a job's verdict; a check's every row does (a FAIL is a finding).
-  const counted = rows.filter((r) => criteria.some((c) => c.id === r.id) || o.check);
+  // ADR 0035: only the ticket's criteria (and ADR 0044's RV rows) decide a job's verdict; a check's every row does.
+  const counted = rows.filter((r) => required.some((c) => c.id === r.id) || o.check);
   // ADR 0033 §4: a NOT_RUN row a tooling finding covers waits for that tooling; any other NOT_RUN row is retried first.
   const covered = new Set(findings.flatMap((f) => (f.kind === "tooling" ? (f.criteria ?? []) : [])));
   const failed = counted.some((r) => r.result === "FAIL") || findings.some((f) => f.kind !== "tooling");
@@ -548,6 +555,30 @@ export function readReview(jobDir: string, round: number): Review | { refused: s
   }));
   if (findings.some((f) => f.blocks && !f.why.trim())) return { refused: "a blocking finding needs a why" };
   return { verdict: findings.some((f) => f.blocks) ? "BLOCKING" : "PASS", findings, summary: String(v.summary ?? "") };
+}
+
+/** ADR 0044: an earlier review's blocking finding, as the QA row `id` that must show it fixed. */
+export type ReviewCheck = { id: string; round: number; at?: string; why: string };
+/**
+ * ADR 0044: every blocking finding of every review before `round`, read from the review.json files (nothing stored),
+ * as `RV<round>-<finding id>`. The list only grows. A finding that blocks again under its old RV id stays one check.
+ */
+export function reviewChecks(jobDir: string, round: number): ReviewCheck[] {
+  const out = new Map<string, ReviewCheck>();
+  for (let r = 1; r < round; r++) {
+    const rv = readReview(jobDir, r);
+    if (!("findings" in rv) || rv.verdict !== "BLOCKING") continue;
+    for (const f of rv.findings.filter((x) => x.blocks)) {
+      const fid =
+        f.id
+          .toUpperCase()
+          .replace(/[^A-Z0-9]+/g, "-")
+          .replace(/^-|-$/g, "") || "F";
+      const id = /^RV\d+-/.test(fid) ? fid : `RV${r}-${fid}`;
+      out.set(id, { id, round: out.get(id)?.round ?? r, ...(f.at ? { at: f.at } : {}), why: f.why });
+    }
+  }
+  return [...out.values()];
 }
 
 /** A lane's last words: claude's result text, codex's last agent message or failure. Pure. */

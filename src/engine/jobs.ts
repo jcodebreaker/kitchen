@@ -45,6 +45,7 @@ import {
   readQa,
   readReview,
   regressDir,
+  reviewChecks,
   reviewFile,
 } from "./lanes.ts";
 import {
@@ -525,6 +526,7 @@ function brief(
     lane === "qa" && !isCheck(job) && !job.qaRetry ? redriveNote(dir, job, cfg.qa.scope === "ticket") : "",
     lane === "qa" && job.qaRetry ? retryNote(dir, job.qaRetry) : "",
     lane === "qa" && isCheck(job) ? checkNote(cfg, job, qd) : "",
+    (lane === "qa" || (lane === "review" && !job.catchUps)) && !isCheck(job) ? findingsNote(dir, job, lane) : "",
     o.map ?? "",
     lane === "review" ? qaSummary(dir, job) : "",
     o.skills,
@@ -532,6 +534,19 @@ function brief(
     ...lenses,
   ];
   return `${lines.filter((l) => l !== "").join("\n")}\n`;
+}
+
+/**
+ * ADR 0044: earlier reviews' blocking findings, each a QA row (`RV<round>-<id>`). QA shows each fixed by driving its
+ * exact case; review reads each fix and says whether it holds.
+ */
+function findingsNote(dir: string, job: Job, lane: Lane): string {
+  const rv = reviewChecks(dir, job.round);
+  if (!rv.length) return "";
+  const list = rv.map((x) => `- ${x.id}${x.at ? ` (${x.at})` : ""}: ${x.why}`).join("\n");
+  if (lane === "review")
+    return `## Earlier blocking findings\n\nEarlier reviews blocked on these; QA's verdict (below) has a row for each, with its evidence. Read each fix and say in your summary whether each is fixed. One that isn't blocks again with its old id (\`${rv[0].id}\`).\n\n${list}\n`;
+  return `## Review findings to check\n\nEarlier reviews blocked on these. Each is a required row in verdict.json with its id, like a criterion (Kitchen refuses a verdict without it): drive the exact case it names (the input, the user, the state) through the app, not the criterion's usual path, and read the result back. A finding the app can't show (a missing index, a race): run the test Build added for it and cite that run's output.\n\n${list}\n`;
 }
 
 /** ADR 0029 §2, ADR 0036: the QA brief when it runs again after a round it couldn't finish: everything, on fresh data. */

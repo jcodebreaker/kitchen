@@ -41,14 +41,22 @@ You are the independent party: you never wrote this code and you never change it
 - **FAIL**: anything the job's change caused, even when the app won't start because of it (a crash in the code it changed, a migration it added), and any criterion you tested whose result is wrong. Never call a FAIL NOT_RUN to spare the builder a round.
 - `verdict` is PASS only when every criterion's row is PASS.
 
-One row per criterion, each citing evidence files by name (relative to the QA folder). Something you saw that no criterion covers (a broken link on the way, a console error, a slow page) goes in an optional `"notes": [{ "text": "<what you saw, where>", "evidence": ["…"] }]`: it never changes the verdict, and Kitchen puts it in the outer loop's inbox for the person to choose. A `page` PASS cites a screenshot. `verdict` is PASS only when every criterion's row is PASS. A FAIL note says what you saw and what was expected, plainly: the builder reads it next round.
+### Review findings to check
+
+From round 2, the brief may list **Review findings to check**: earlier reviews' blocking findings, each with an id like `RV1-F2`, where (`at`) and why. Each is a required row, like a criterion: `{ "id": "RV1-F2", "result": "PASS", "evidence": ["rv1-f2-other-member.http.txt", "rv1-f2-loan.http.txt"], "note": "renewing bo's loan as ana: 403; GET /loans/7 still due 2026-12-01" }`. Kitchen refuses a verdict without one.
+
+- Drive the exact case the finding names (the input, the user, the state) through the app, not the criterion's usual path, and read the result back.
+- A finding the app can't show (a missing index, a race): run the test Build added for it and cite that run's output (`rv1-f2-test.txt`).
+- A FAIL sends the job back to Build with your note; NOT_RUN follows the rule below.
+
+One row per criterion and per review finding, each citing evidence files by name (relative to the QA folder). Something you saw that no criterion covers (a broken link on the way, a console error, a slow page) goes in an optional `"notes": [{ "text": "<what you saw, where>", "evidence": ["…"] }]`: it never changes the verdict, and Kitchen puts it in the outer loop's inbox for the person to choose. A `page` PASS cites a screenshot. `verdict` is PASS only when every criterion's row is PASS. A FAIL note says what you saw and what was expected, plainly: the builder reads it next round.
 
 ## The verify map: follow it, then keep it
 
 The brief carries the verify skill's map (`.claude/skills/verify-<app>/features/`, or the path the brief names when the repo keeps it on this machine): its index, and the feature files whose `Code:` covers this job's files. It describes how to check what the app already does.
 
 - **Follow the touched features' recipes** as well as the criteria: this job's change must not break them. A recipe step whose result doesn't hold is a FAIL. Give it its own row with the id `R-<feature>/<sub-feature>` (for example `R-search-books/search-page`), the evidence, and a note naming the step, what you saw and what the recipe expects. **Do only what the ticket asks. A recipe that fails is reported, never fixed:** its row never changes the verdict; the Report shows it to the person.
-  - **Ticket-only** (the brief's map section says so: kitchen.yaml `qa.scope: ticket`): skip the bullet above. Check only the criteria, follow no recipe and write no `R-` rows; Kitchen's sweep and verify runs drive the features. Still keep the map below for what this ticket adds or changes: that is the ticket's own work, so drive every step you add or change in it, once, before you write it (nothing else drives it before the merge).
+  - **Ticket-only** (the brief's map section says so: kitchen.yaml `qa.scope: ticket`): skip the bullet above. Check only the criteria (and the review findings to check: they are this ticket's work), follow no recipe and write no `R-` rows; Kitchen's sweep and verify runs drive the features. Still keep the map below for what this ticket adds or changes: that is the ticket's own work, so drive every step you add or change in it, once, before you write it (nothing else drives it before the merge).
 - **Keep the map current** in `<QA folder>/map/` (the brief names it): the whole new text of each feature file you add or change, `<feature>.md`. Kitchen commits them into the job branch when QA passes, so review sees them. Never edit the skill in the worktree.
   - Leave `README.md` alone unless the baseline preconditions or the driving conventions themselves change: a new feature needs no line there (a feature the index doesn't link is swept after the linked ones, by name; `kitchen verify maintain` tidies the index). Jobs running side by side would otherwise all edit the same lines.
   - Another job may have written the same feature's file meanwhile: start from the file in the worktree and add to it; never drop what is there.

@@ -170,6 +170,44 @@ test("QA FAIL sends the job back for another round with QA's notes in the brief;
   assert.deepEqual([findJob(r, id).stage, findJob(r, id).roundStart], ["build", 2]);
 });
 
+test("ADR 0044: a blocking review finding becomes a QA row RV<round>-<id>: QA's brief names it, a verdict without it is refused, its FAIL goes back to Build", async () => {
+  const r = await repo();
+  const id = await toBuild(r);
+  await build(r, id);
+  await qa(r, id, "PASS");
+  assert.match((await review(r, id, [{ id: "F1", blocks: true, at: "app.txt:4", why: "four is lower-case" }])).line, /review BLOCKING F1 → build \(round 2\)/);
+  await build(r, id, "one\ntwo\nthree\nFour\n");
+  const brief = fs.readFileSync((await open(r, id, "qa")).brief, "utf8");
+  assert.match(brief, /## Review findings to check[\s\S]*- RV1-F1 \(app\.txt:4\): four is lower-case/);
+  const d = qaDir(dirOf(r, id), 2);
+  fs.writeFileSync(path.join(d, "c1.txt"), "Four\n");
+  const verdict = (rows: unknown[], v: string) =>
+    fs.writeFileSync(
+      path.join(d, "verdict.json"),
+      JSON.stringify({ verdict: v, criteria: [{ id: "C1", result: "PASS", evidence: ["c1.txt"], note: "x" }, ...rows] }),
+    );
+  verdict([], "PASS");
+  assert.match((await fin(r, id)).line, /no row for RV1-F1/);
+  await open(r, id, "qa");
+  verdict([{ id: "RV1-F1", result: "FAIL", evidence: ["c1.txt"], note: "still lower-case on the second line" }], "FAIL");
+  assert.match((await fin(r, id)).line, /QA FAIL RV1-F1 → build \(round 3\)/);
+  const b = await open(r, id, "build");
+  assert.match(fs.readFileSync(b.brief, "utf8"), /Round 2: QA FAILED[\s\S]*RV1-F1: still lower-case/);
+  fs.writeFileSync(path.join(b.cwd, "app.txt"), "one\ntwo\nthree\nFOUR\n");
+  g(b.cwd, "commit", "-qam", "upper");
+  await fin(r, id);
+  await open(r, id, "qa");
+  const d3 = qaDir(dirOf(r, id), 3);
+  fs.writeFileSync(path.join(d3, "c1.txt"), "FOUR\n");
+  fs.writeFileSync(
+    path.join(d3, "verdict.json"),
+    JSON.stringify({ verdict: "PASS", criteria: ["C1", "RV1-F1"].map((x) => ({ id: x, result: "PASS", evidence: ["c1.txt"], note: "x" })) }),
+  );
+  assert.match((await fin(r, id)).line, /QA PASS/);
+  const rb = fs.readFileSync((await open(r, id, "review")).brief, "utf8");
+  assert.match(rb, /## Earlier blocking findings[\s\S]*- RV1-F1 \(app\.txt:4\)[\s\S]*## QA's verdict: PASS[\s\S]*- RV1-F1 PASS/);
+});
+
 test("high risk, high-risk paths or a big diff stop at Ready for a person: nothing merges", async () => {
   const r = await repo("staging: { max_lines: 3 }\n");
   const hi = await toBuild(r, "auth change", INTAKE("high"));

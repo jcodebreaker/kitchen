@@ -9,7 +9,7 @@ import { findingProposal } from "../inbox/findings.ts";
 import { readMapChanges } from "../verify/admit.ts";
 import { checkLines, type FeatureLines, featureLines, testedLine, versionsLine } from "./checked.ts";
 import { failureOf } from "./diagnose.ts";
-import { criteriaOf, leftOutOf, qaDir, readMeta, readQa, readReview, regressDir } from "./lanes.ts";
+import { criteriaOf, leftOutOf, qaDir, readMeta, readQa, readReview, regressDir, reviewChecks } from "./lanes.ts";
 import { isCheck, type Job, prOpen, TICKET_ONLY } from "./machine.ts";
 import { readMessages } from "./messages.ts";
 import { findJob, JOB_ID, jobDirOf, writeAtomic } from "./store.ts";
@@ -147,7 +147,12 @@ export function renderReport(repo: string, job: Job, o: { diff?: { p: string; a:
     );
   // QA hasn't run on this round: said once, under the table, not on every row.
   const unrun = "refused" in qa && notYet(qa.refused);
-  const rows = crit
+  // ADR 0044: each earlier blocking review finding is a QA row too.
+  const required: { id: string; text: string; check: string; given?: string }[] = [
+    ...crit,
+    ...(check ? [] : reviewChecks(dir, job.round)).map((x) => ({ id: x.id, text: `review finding${x.at ? ` at ${x.at}` : ""}: ${x.why}`, check: "review" })),
+  ];
+  const rows = required
     .map((c) => {
       const r = "criteria" in qa ? qa.criteria.find((x) => x.id === c.id) : undefined;
       // ADR 0029 §2: a criterion QA couldn't test is "not tested", with its why: never a fail.
