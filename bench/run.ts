@@ -4,7 +4,8 @@
 // Kitchen's benchmark: a fresh copy of fixtures/e-library in a temp dir (never inside this repo), `kitchen init --yes`,
 // the model preset, the tickets filed with `kitchen ticket --no-run`, then `kitchen run --max-usd n` until the queue
 // drains. Each ticket is then judged by its own oracle (bench/oracles/<key>.mjs) on the merged staging, never by
-// Kitchen's QA. Results: bench/results/<date>-<sha>-<preset>[-dry].json and a row in bench/results/SUMMARY.md.
+// Kitchen's QA; a ticket Kitchen held at Ready for a person, on its branch merged onto a scratch copy of staging
+// (ready-correct, counted apart). Results: bench/results/<date>-<sha>-<preset>[-dry].json and a row in bench/results/SUMMARY.md.
 //
 // --repeat n runs all of that n times in a row, each on a fresh fixture copy with its own JSON and row, then adds the
 // median of the valid runs (bench/aggregate.ts): one run is noise. A run where a lane lost the API, or a lane session
@@ -21,7 +22,7 @@ import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { aggregate, aggregateRow, oracleCell, perTicketCell, type RunResult, usdCell, wall } from "./aggregate.ts";
+import { aggregate, aggregateRow, oracleCell, oracleRunCell, perTicketCell, type RunResult, usdCell, wall } from "./aggregate.ts";
 import { BENCH_LANES, estimate, knownCosts, type LaneCost, ledgerCosts, PRESETS, presetModel, renderEstimate } from "./estimate.ts";
 import { ARMS, type Arm, isLarge, LARGE, sliceIntake, sliceOrder, sliceText } from "./large.ts";
 import { FIXTURE, TICKETS, type Ticket } from "./tickets.ts";
@@ -172,8 +173,8 @@ async function startApp(src: string, dataDir: string, logFile: string): Promise<
 type OracleResult = { pass: boolean; note: string };
 
 /**
- * Every ticket's oracle against `branch` as it is: the tree extracted once, one app per oracle on fresh seed data.
- * `only`: the tickets to judge. Each oracle's output goes to <run>/oracles/<phase>-<key>.log.
+ * Every ticket's oracle against `ref` (staging, or a scratch merge) as it is: the tree extracted once, one app per
+ * oracle on fresh seed data. Each oracle's output goes to <run>/oracles/<phase>-<key>.log.
  */
 async function runOracles(
   run: string,
@@ -181,12 +182,13 @@ async function runOracles(
   phase: string,
   tickets: Ticket[],
   env: (t: Ticket) => NodeJS.ProcessEnv,
+  ref = "staging",
 ): Promise<Record<string, OracleResult>> {
   const dir = path.join(run, "oracles");
   const src = path.join(dir, `${phase}-tree`);
   fs.mkdirSync(src, { recursive: true });
   const tar = path.join(dir, `${phase}.tar`);
-  git(repo, "archive", "-o", tar, "staging");
+  git(repo, "archive", "-o", tar, ref);
   execFileSync("tar", ["-xf", tar, "-C", src]);
   const out: Record<string, OracleResult> = {};
   for (const t of tickets) {
@@ -221,6 +223,7 @@ async function runOracles(
 type Job = {
   id: string;
   stage: string;
+  branch: string;
   kind: string | null;
   merged?: { sha: string };
   waits?: { for: string };
@@ -231,6 +234,31 @@ type Job = {
 type Ledger = { t?: string; event?: string; job?: string; stage?: string; key?: string; result?: string; usd?: number; detail?: { catchUp?: boolean } }[];
 
 const NEEDS_YOU = ["needs-info", "needs-human", "ready", "paused"];
+
+/**
+ * Staging with each branch merged onto it, as a commit no branch points at: staging itself never moves. Null with why
+ * when a branch doesn't merge cleanly.
+ */
+function scratchMerge(repo: string, branches: string[]): { sha: string } | { why: string } {
+  let tip = git(repo, "rev-parse", "staging");
+  for (const b of branches) {
+    const r = spawnSync("git", ["-C", repo, "merge-tree", "--write-tree", tip, b], { encoding: "utf8" });
+    if (r.status !== 0) return { why: `${b} doesn't merge onto staging cleanly` };
+    const tree = r.stdout.trim().split("\n")[0];
+    tip = git(repo, "commit-tree", tree, "-p", tip, "-p", b, "-m", `bench: ${b} onto staging`);
+  }
+  return { sha: tip };
+}
+
+/**
+ * A ticket Kitchen left at Ready for a person (high risk, a big diff): its job, or in the slices arm every slice, at
+ * Ready or merged, one at least at Ready. The branches still to merge, in order; null when it isn't such a ticket.
+ */
+function readyBranches(jobs: (Pick<Job, "stage" | "branch" | "merged"> | null)[]): string[] | null {
+  if (!jobs.every((j) => j && (j.stage === "ready" || (j.stage === "done" && j.merged)))) return null;
+  const ready = jobs.flatMap((j) => (j?.stage === "ready" ? [j.branch] : []));
+  return ready.length ? ready : null;
+}
 
 async function main() {
   const a = parseArgs(process.argv.slice(2));
@@ -433,9 +461,25 @@ async function benchOnce(a: Args, sha: string): Promise<{ result: RunResult & { 
   })[0];
   if (hit) log(`  INVALID (${hit.label}): ${INVALID_WHY[hit.label]}; left out of any median. ${hit.line}`);
 
-  // 5. Judge each ticket by its oracle on the merged staging, and read what Kitchen did from its job files and ledger.
+  // 5. Judge each ticket by its oracle on the merged staging (one held at Ready, on its branch too), and read what
+  // Kitchen did from its job files and ledger.
   const jobFile = (key: string) => (ids[key] ? path.join(repo, ".kitchen", "jobs", ids[key], "job.json") : "");
-  const oracles = await runOracles(run, repo, "final", a.tickets, (t) => ({ BENCH_REPO: repo, BENCH_MAIN_BEFORE: mainBefore, BENCH_JOB: jobFile(t.key) }));
+  const oracleEnv = (t: Ticket) => ({ BENCH_REPO: repo, BENCH_MAIN_BEFORE: mainBefore, BENCH_JOB: jobFile(t.key) });
+  const oracles = await runOracles(run, repo, "final", a.tickets, oracleEnv);
+  const readJob = (id: string): Job | null => {
+    const f = path.join(repo, ".kitchen", "jobs", id, "job.json");
+    return fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, "utf8")) : null;
+  };
+  // A ticket held at Ready is judged again by the same oracle on its branch (every Ready slice's, in order) merged
+  // onto a scratch copy of staging: ready-correct, counted apart from what passed on staging.
+  const ready: Record<string, OracleResult> = {};
+  for (const t of a.tickets) {
+    if (oracles[t.key].pass) continue;
+    const branches = readyBranches((slices[t.key] ?? [ids[t.key]]).map(readJob));
+    if (!branches) continue;
+    const m = scratchMerge(repo, branches);
+    ready[t.key] = "why" in m ? { pass: false, note: m.why } : (await runOracles(run, repo, `ready-${t.key}`, [t], oracleEnv, m.sha))[t.key];
+  }
   const ledgerPath = path.join(repo, ".kitchen", "ledger.jsonl");
   const ledgerText = fs.existsSync(ledgerPath) ? fs.readFileSync(ledgerPath, "utf8") : "";
   const ledger: Ledger = ledgerText
@@ -449,10 +493,6 @@ async function benchOnce(a: Args, sha: string): Promise<{ result: RunResult & { 
       }
     });
   const lanes: LaneCost[] = ledgerCosts(ledgerText);
-  const readJob = (id: string): Job | null => {
-    const f = path.join(repo, ".kitchen", "jobs", id, "job.json");
-    return fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, "utf8")) : null;
-  };
   const perTicket = a.tickets.map((t) => {
     // ADR 0047: a ticket's jobs: its job (or every slice's), and their work streams.
     const top = slices[t.key] ?? [ids[t.key]];
@@ -471,6 +511,8 @@ async function benchOnce(a: Args, sha: string): Promise<{ result: RunResult & { 
       expect: t.expect,
       oracle: oracles[t.key].pass ? "PASS" : "FAIL",
       note: oracles[t.key].note,
+      // Held at Ready: the oracle on its branch merged onto a scratch staging.
+      ...(ready[t.key] ? { readyOracle: ready[t.key].pass ? "PASS" : "FAIL", readyNote: ready[t.key].note } : {}),
       baseline: t.app ? (baseline[t.key].pass ? "PASS (vacuous)" : "FAIL") : "n/a",
       stage,
       waits: tops.find((x) => x?.waits)?.waits?.for,
@@ -503,6 +545,7 @@ async function benchOnce(a: Args, sha: string): Promise<{ result: RunResult & { 
     summary: {
       tickets: a.tickets.length,
       oraclePass: perTicket.filter((p) => p.oracle === "PASS").length,
+      readyCorrect: perTicket.filter((p) => p.readyOracle === "PASS").length,
       merged: perTicket.filter((p) => p.merged).length,
       needsYou: perTicket.filter((p) => NEEDS_YOU.includes(p.stage)).length,
       rounds: perTicket.reduce((s, p) => s + p.rounds, 0),
@@ -531,10 +574,19 @@ async function benchOnce(a: Args, sha: string): Promise<{ result: RunResult & { 
   if (!fs.existsSync(summary)) fs.writeFileSync(summary, SUMMARY_HEAD);
   fs.appendFileSync(summary, `${row}\n`);
   log("");
-  for (const p of perTicket)
+  for (const p of perTicket) {
+    const pass = p.oracle === "PASS" || p.readyOracle === "PASS";
+    const why =
+      p.oracle === "PASS"
+        ? ""
+        : p.readyOracle
+          ? `${p.readyOracle === "PASS" ? "ready-correct" : "ready, wrong"}${p.readyNote ? `: ${p.readyNote}` : ""}`
+          : p.note;
     log(
-      `  ${p.oracle === "PASS" ? "pass" : "FAIL"}  ${p.key.padEnd(16)} ${p.stage}${p.waits ? `(${p.waits})` : ""}${p.merged ? " merged" : ""} · rounds ${p.rounds}${p.catchUps ? ` · catch-ups ${p.catchUps}` : ""}${p.streams ? ` · ${p.streams} streams, ${p.joinLanes} join lane${p.joinLanes === 1 ? "" : "s"}` : ""}${p.buildSecs !== null ? ` · build ${wall(p.buildSecs)}` : ""}${p.note ? ` · ${p.note}` : ""}`,
+      `  ${pass ? "pass" : "FAIL"}  ${p.key.padEnd(16)} ${p.stage}${p.waits ? `(${p.waits})` : ""}${p.merged ? " merged" : ""} · rounds ${p.rounds}${p.catchUps ? ` · catch-ups ${p.catchUps}` : ""}${p.streams ? ` · ${p.streams} streams, ${p.joinLanes} join lane${p.joinLanes === 1 ? "" : "s"}` : ""}${p.buildSecs !== null ? ` · build ${wall(p.buildSecs)}` : ""}${why ? ` · ${why}` : ""}`,
     );
+  }
+  log(`  oracle ${oracleRunCell(result.summary)}`);
   log("");
   log(SUMMARY_HEAD.trim().split("\n").slice(-2).join("\n"));
   log(row);
@@ -560,14 +612,14 @@ function summaryRow(
     kitchen: string;
     preset: string;
     summary: RunResult["summary"] & { timedOut: boolean };
-    tickets: { key: string; oracle: string }[];
+    tickets: { key: string; oracle: string; readyOracle?: string }[];
   },
   file: string,
 ): string {
   const s = r.summary;
   const took = `${wall(s.wallSecs)}${s.timedOut ? " (timed out)" : ""}`;
-  const each = r.tickets.map((t) => `${t.key} ${t.oracle === "PASS" ? "ok" : "FAIL"}`).join(", ");
-  return `| ${r.date} | ${s.invalid ? `invalid (${s.invalid})` : r.mode} | ${r.kitchen} | ${r.preset} | ${s.oraclePass}/${s.tickets} | ${s.merged} | ${s.needsYou} | ${s.rounds} | ${took} | $${s.usd.toFixed(2)} | ${each} | ${file} |`;
+  const each = r.tickets.map((t) => `${t.key} ${t.oracle === "PASS" ? "ok" : t.readyOracle === "PASS" ? "ready-ok" : "FAIL"}`).join(", ");
+  return `| ${r.date} | ${s.invalid ? `invalid (${s.invalid})` : r.mode} | ${r.kitchen} | ${r.preset} | ${oracleRunCell(s)} | ${s.merged} | ${s.needsYou} | ${s.rounds} | ${took} | $${s.usd.toFixed(2)} | ${each} | ${file} |`;
 }
 
 main().then(

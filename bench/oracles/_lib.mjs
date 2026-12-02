@@ -1,6 +1,7 @@
 // What every bench oracle shares. An oracle is `node bench/oracles/<key>.mjs`, run by bench/run.ts once the queue
 // drained, never by Kitchen and never seen by an agent. It reads its environment:
-//   BENCH_URL          the app, started from the merged staging on fresh seed data (tickets with app: true)
+//   BENCH_URL          the app, started from the merged staging on fresh seed data (tickets with app: true); for a
+//                      ticket held at Ready, from its branch merged onto a scratch copy of staging
 //   BENCH_JOB          the job's job.json (absent when the ticket was never filed)
 //   BENCH_REPO         the bench repo; BENCH_MAIN_BEFORE: main's sha before the run
 // It prints what it saw and exits 0 (pass) or 1 (fail).

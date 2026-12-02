@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { aggregate, aggregateRow, median, type RunResult } from "./aggregate.ts";
+import { aggregate, aggregateRow, median, oracleCell, oracleRunCell, type RunResult } from "./aggregate.ts";
 
 const run = (pass: string[], o: { usd?: number; wallSecs?: number; invalid?: string } = {}): RunResult => {
   const keys = ["renew", "search", "check-limit"];
@@ -42,6 +42,20 @@ describe("aggregate", () => {
     expect(aggregateRow(g, { date: "2026-11-29", dry: false, kitchen: "abc1234", preset: "cheap", file: "x.json" })).toBe(
       "| 2026-11-29 | median of 3 | abc1234 | cheap | 2/3 (1–3) | 2 | 1 | 2 | 5m 00s | $2.10 ($1.50–$3.00) | renew 2/3, search 3/3, check-limit 1/3 | x.json |",
     );
+  });
+
+  it("counts a ticket held at Ready that is correct as a pass, and says how many were", () => {
+    const ready = (r: RunResult): RunResult => ({
+      summary: { ...r.summary, readyCorrect: 1 },
+      tickets: r.tickets.map((t) => (t.key === "check-limit" ? { ...t, readyOracle: "PASS" } : t)),
+    });
+    const g = aggregate([ready(run(["renew"])), ready(run(["renew", "search"])), run(["renew"])]);
+    expect(g).toMatchObject({ oraclePass: { median: 2, min: 1, max: 3 }, readyCorrect: 1 });
+    expect(g?.perTicket.find((t) => t.key === "check-limit")?.passed).toBe(2);
+    if (!g) throw new Error("no aggregate");
+    expect(oracleCell(g)).toBe("2/3 (1–3) · 1 ready");
+    expect(oracleRunCell(ready(run(["renew"])).summary)).toBe("2/3 (1 staging + 1 ready)");
+    expect(oracleRunCell(run(["renew"]).summary)).toBe("1/3");
   });
 
   it("is null when no run is valid", () => {
