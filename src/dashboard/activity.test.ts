@@ -105,3 +105,21 @@ test("paths from another checkout of the repo still read relative", () => {
     ["src/a.ts", ".kitchen/scratch/005/report.md"],
   );
 });
+
+test("ADR 0045: a live lane's replayed brief is no event; its reply to the person's message is said in full", () => {
+  const p = new ActivityParser([WT]);
+  const replay = (text: string) => line({ type: "user", isReplay: true, message: { role: "user", content: text } });
+  p.feed(replay("You are Kitchen's build agent for job 005"));
+  p.feed(assistant("t", { type: "text", text: "Reading the brief" }));
+  p.feed(replay("> What are you doing right now?"));
+  p.feed(assistant("t", { type: "text", text: "Adding the Reserve button.\nThen the tests." }));
+  p.feed(assistant("t", { type: "text", text: "Back to it" }));
+  assert.deepEqual(
+    p.events.map((e) => [e.c, e.t]),
+    [
+      ["think", "Reading the brief"],
+      ["say", "Adding the Reserve button.\nThen the tests."],
+      ["think", "Back to it"],
+    ],
+  );
+});

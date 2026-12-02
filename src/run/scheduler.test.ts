@@ -20,7 +20,7 @@ import { readLedger } from "../ledger/append.ts";
 import { tryFileLock } from "../lock.ts";
 import { landMap } from "../verify/where.ts";
 import { scrubbedEnv } from "./orchestrator.ts";
-import { apiErrorOf, apiLost, codexUsage, commitRoots, LANE_TOOLS, laneCommand, laneCommands, laneEnv, stamp, workLine } from "./scheduler.ts";
+import { apiErrorOf, apiLost, codexUsage, commitRoots, LANE_TOOLS, laneCommand, laneCommands, laneEnv, stamp, turnCost, workLine } from "./scheduler.ts";
 
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "kitchen-sched-")));
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -33,7 +33,8 @@ const g = (dir: string, ...args: string[]) =>
   execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@x", "-c", "commit.gpgSign=false", ...args], { encoding: "utf8" }).trim();
 
 /**
- * The stand-in agent: reads its lane, job, checkout and brief from the prompt Kitchen gives every lane, does the lane's
+ * The stand-in agent: reads its lane, job, checkout and brief from the prompt Kitchen gives every lane (claude: the
+ * first stdin line, ADR 0045; codex: the last argument), does the lane's
  * work, and ends with a result line. A job whose title says "slow" builds for $SLOW s; "linger" takes 1 s a lane; "freeze" never ends; "crash"
  * exits 3 having written nothing; "overbudget" stops at its budget cap; "inspect" is a check whose QA finds a high-severity problem; "nologin" fails as a signed-out tool does, before any work;
  * "apidown" meets claude's API error at once, "apilost" after a tool call and an edit in its checkout, "buildlost" in its Build after
@@ -48,6 +49,7 @@ const API_ERROR_RESULT =
 const FAKE_AGENT = `#!/bin/sh
 [ "$1" = "--version" ] && { echo "9.9.9 (Claude Code)"; exit 0; }
 P="$2"
+[ "$P" = "--input-format" ] && IFS= read -r P
 case "$P" in *nologin*) echo "Invalid API key · Please run /login" >&2; exit 1 ;; esac
 lane=$(printf %s "$P" | sed -n "s/.*Kitchen's \\([a-z-]*\\) agent for job .*/\\1/p")
 id=$(printf %s "$P" | sed -n "s/.*Kitchen's [a-z-]* agent for job \\([^ ]*\\) .*/\\1/p")
@@ -159,12 +161,14 @@ const alive = (pid: number) => {
 test("lane commands: claude -p with the lane's model and tools (no Agent), codex exec --json in the checkout; a scrubbed env", () => {
   const cfg = parseConfig("agent: { max_usd: 12 }\n");
   const argv = laneCommand(cfg, { model: "opus", prompt: "do it" }, { cwd: "/r/.worktrees/001-x", bin: ["/opt/claude"], budget: 3.5 });
-  assert.deepEqual(argv.slice(0, 5), ["/opt/claude", "-p", "do it", "--model", "opus"]);
+  // ADR 0045: the prompt is the first message on stdin (stream-json), never an argument; each message read is replayed.
+  assert.deepEqual(argv.slice(0, 7), ["/opt/claude", "-p", "--input-format", "stream-json", "--replay-user-messages", "--model", "opus"]);
+  assert.ok(!argv.includes("do it"));
   assert.equal(argv[argv.indexOf("--allowedTools") + 1], LANE_TOOLS.join(","));
   assert.ok(!LANE_TOOLS.some((t) => ["Agent", "Task", "Skill"].includes(t)));
   // ADR 0039: only the lane's tools, the repo's settings, no MCP servers, plugins or skills. Each variadic flag is
   // followed by a flag, never by the prompt.
-  assert.deepEqual(argv.slice(7, 13), [
+  assert.deepEqual(argv.slice(9, 15), [
     "--tools",
     LANE_TOOLS.join(","),
     "--setting-sources",
@@ -242,7 +246,7 @@ test("ADR 0041: a clean lane keeps the person's provider: claude's sign-in helpe
   const at = argv.indexOf("--settings");
   assert.deepEqual(JSON.parse(argv[at + 1]), { apiKeyHelper: "/bin/key" }, "only the sign-in helpers, never the env");
   assert.ok(!argv.join(" ").includes("gw.corp"), "the env block is never on the command line");
-  assert.deepEqual(argv.slice(0, 3), ["/opt/claude", "-p", "do it"]);
+  assert.deepEqual(argv.slice(0, 3), ["/opt/claude", "-p", "--input-format"]);
   assert.match(argv[at + 2], /^--/);
   const e = laneEnv(parseConfig("{}\n"), setup, { PATH: "/bin" });
   assert.deepEqual([e.ANTHROPIC_BASE_URL, e.PATH, e.GH_TOKEN], ["https://gw.corp", "/bin", undefined], "settings env fills in; tokens still scrubbed");
@@ -368,6 +372,32 @@ test("stream lines: work, codex's tokens", () => {
   assert.ok(!workLine('{"type":"system","subtype":"init"}') && !workLine('{"type":"result","is_error":true}'));
   assert.deepEqual(codexUsage('{"type":"turn.completed","usage":{"input_tokens":5,"output_tokens":2}}'), { input_tokens: 5, output_tokens: 2 });
   assert.equal(codexUsage('{"type":"result","total_cost_usd":1}'), null);
+});
+
+test("ADR 0045: every turn of a live session counts; a replayed message is input, not work", () => {
+  // A real two-turn session (claude 2.1.334, haiku; a message sent after the first result): total_cost_usd is the
+  // session's running total, so each turn adds what it grew by, here what claude says that turn itself cost.
+  const results = fs
+    .readFileSync(path.join(import.meta.dirname, "fixtures", "claude-two-turns.jsonl"), "utf8")
+    .split("\n")
+    .filter((l) => l.includes('"type":"result"'));
+  assert.equal(results.length, 2);
+  let total = 0;
+  const adds = results.map((l) => {
+    const c = turnCost(l, total);
+    assert.ok(c);
+    total = c.total;
+    return c.add;
+  });
+  const own = results.map((l) => Object.values(JSON.parse(l).model_usage_since_last_result as Record<string, { costUSD: number }>)[0].costUSD);
+  assert.deepEqual(
+    adds.map((x) => x.toFixed(8)),
+    own.map((x) => x.toFixed(8)),
+  );
+  assert.equal(total, JSON.parse(results[1]).total_cost_usd, "the session's cost is its last result's total");
+  assert.equal(turnCost('{"type":"assistant"}', 0.1), null);
+  assert.ok(!workLine('{"type":"user","isReplay":true,"message":{"role":"user","content":"brief"}}'));
+  assert.ok(workLine('{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":""}]}}'));
 });
 
 test("Kitchen's git runs no fsmonitor a repo names; the repo's hooks stay", async () => {
@@ -530,7 +560,11 @@ test("a lane kitchen run opened is claimed before its session starts: an in-sess
   const [id] = listJobs(r).map((j) => j.id);
   const s = await start(r, id, "intake", { by: "run" });
   assert.ok("key" in s);
-  assert.deepEqual(findJob(r, id).running?.session, { pid: 0, start: null, pending: true });
+  // ADR 0045: a Claude lane takes live input from its start: a message to it says so before its session runs.
+  assert.deepEqual(findJob(r, id).running?.session, { pid: 0, start: null, pending: true, live: true });
+  const said: string[] = [];
+  await control.steer(r, id, "keep it small", (l) => said.push(l), { to: "intake" });
+  assert.match(said.join("\n"), /the intake agent reads it after its current step/);
   assert.ok(!finishing(findJob(r, id), () => false), "not Finishing: it hasn't started");
   const lock = tryFileLock(path.join(r, ".kitchen", "run.lock"));
   assert.ok("release" in lock);

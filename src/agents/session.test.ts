@@ -5,8 +5,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, test } from "vitest";
+import { addMessage, markRead, readMessages, unreadTo } from "../engine/messages.ts";
 import { localStart, ownerAlive, processStart, sameProcess, unconfirmed } from "../lock.ts";
-import { endGroup, finalLine, runAgentSession } from "./session.ts";
+import { endGroup, finalLine, LiveInput, replayOf, runAgentSession } from "./session.ts";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "kitchen-session-"));
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -117,4 +118,130 @@ test("ADR 0030: a kill needs a positive match: a start an earlier Kitchen stored
   assert.ok(sameProcess({ pid, start: localStart(pid) }));
   assert.equal(await endGroup({ pid, start: localStart(pid) }), "ended");
   assert.ok(!alive(pid));
+});
+
+// ADR 0045: a stand-in for `claude -p --input-format stream-json --replay-user-messages` (as the spike saw it): each
+// user line is replayed when read; one read while a turn runs folds into it (replayed before its result), one read
+// between turns starts a turn; one result per turn, with the session's running cost; it exits once stdin closes.
+// ERROR: its result is an error. QUEUE: a line read mid-turn waits for the next turn instead (replayed after the
+// result, as that turn starts). DROP: a line after the brief is never read. Each turn takes TURN_MS.
+const LIVE_AGENT = `
+import readline from "node:readline";
+const ms = Number(process.env.TURN_MS ?? 300);
+let busy = false, n = 0, total = 0;
+const fold = [], queued = [];
+const out = (o) => process.stdout.write(JSON.stringify(o) + "\\n");
+const replay = (m) => out({ type: "user", isReplay: true, uuid: m.uuid, message: m.message });
+function turn(m) {
+  busy = true;
+  n++;
+  replay(m);
+  out({ type: "assistant", message: { content: [{ type: "text", text: "turn " + n }] } });
+  setTimeout(() => {
+    for (const f of fold.splice(0)) replay(f);
+    total += 0.01;
+    out(process.env.ERROR ? { type: "result", subtype: "error_max_turns", is_error: true, total_cost_usd: total } : { type: "result", subtype: "success", total_cost_usd: total, result: "done " + n });
+    busy = false;
+    if (queued.length) turn(queued.shift());
+  }, ms);
+}
+let lines = 0;
+readline.createInterface({ input: process.stdin }).on("line", (l) => {
+  const m = JSON.parse(l);
+  if (process.env.DROP && lines++) return;
+  if (busy) (process.env.QUEUE ? queued : fold).push(m);
+  else turn(m);
+}).on("close", () => setTimeout(() => process.exit(0), 50));
+`;
+const liveAgent = path.join(root, "live-agent.mjs");
+fs.writeFileSync(liveAgent, LIVE_AGENT);
+
+/** A live session on the stand-in, its thread a real messages.jsonl that `onLine` may write to while it works. */
+async function liveRun(o: {
+  env?: NodeJS.ProcessEnv;
+  onLine?: (l: string, live: LiveInput, dir: string) => void | Promise<void>;
+  /** The thread watcher: deliver on every line, as its poll would at any moment. */
+  poll?: boolean;
+  stallMs?: number;
+}) {
+  const dir = fs.mkdtempSync(path.join(root, "job-"));
+  const lines: string[] = [];
+  const live: LiveInput = new LiveInput(
+    "the brief",
+    {
+      unread: () => unreadTo(dir, "K").map((m) => ({ id: m.id, text: m.text })),
+      read: (id) => markRead(dir, [id], "build agent", "live"),
+    },
+    { stallMs: o.stallMs },
+  );
+  const watch = o.poll ? setInterval(() => live.deliver(), 20) : undefined;
+  const r = await runAgentSession([process.execPath, liveAgent], {
+    cwd: root,
+    graceMs: 100,
+    env: { ...process.env, ...o.env },
+    live,
+    onLine: (l) => {
+      lines.push(l);
+      void o.onLine?.(l, live, dir);
+    },
+  });
+  clearInterval(watch);
+  await new Promise((res) => setTimeout(res, 100)); // the last markRead
+  return { r, lines, dir, results: lines.filter((l) => finalLine(l)) };
+}
+/** Once, at the first turn's first assistant line: a person's message to the session, `to` its key. */
+const onceAtWork = (text: string, after?: (live: LiveInput) => void) => {
+  let sent = false;
+  return async (l: string, live: LiveInput, dir: string) => {
+    if (sent || !l.includes('"assistant"')) return;
+    sent = true;
+    await addMessage(dir, { kind: "steer", text, to: "K" });
+    after?.(live);
+  };
+};
+
+test("ADR 0045: a result with an unread message keeps the lane open: the message starts a turn, its replay marks it read", async () => {
+  // Sent while the first turn works and not delivered yet (the thread watcher hasn't looked): at the result it is.
+  const run = await liveRun({ onLine: onceAtWork("What are you doing right now?") });
+  const { r, lines, results } = run;
+  assert.equal(results.length, 2, `two turns, the second for the message:\n${lines.join("\n")}`);
+  assert.equal(r.code, 0, "it exited once stdin closed: not killed after the first result's grace (100 ms < a 300 ms turn)");
+  assert.match(results[1], /"done 2"/, "the last words are the final turn's");
+  const replays = lines.filter((l) => replayOf(l));
+  assert.equal(replays.length, 2, "the brief and the message, each replayed once");
+  assert.equal(replayOf(replays[1])?.text, "What are you doing right now?");
+  const [m] = readMessages(run.dir);
+  assert.deepEqual([m.status, m.by, m.via, m.to], ["read", "build agent", "live", "K"]);
+});
+
+test("ADR 0045: a message written mid-turn is read in that turn, whose result ends the session; with none, the first result does", async () => {
+  // The watcher saw the thread change: it is written at once, and folds into the turn at work.
+  const run = await liveRun({ onLine: onceAtWork("Keep the diff small", (live) => live.deliver()) });
+  assert.equal(run.results.length, 1);
+  assert.equal(run.r.code, 0);
+  assert.equal(readMessages(run.dir)[0].status, "read");
+  const quiet = await liveRun({});
+  assert.equal(quiet.results.length, 1);
+  assert.equal(quiet.r.code, 0);
+});
+
+test("ADR 0045: an error result ends a live session whatever is unread; that message waits for the next lane", async () => {
+  const run = await liveRun({ env: { ERROR: "1" }, onLine: onceAtWork("And add a test") });
+  assert.equal(run.results.length, 1);
+  assert.equal(run.r.code, 0, "it exited by itself once stdin closed");
+  assert.equal(readMessages(run.dir)[0].status, "sent", "never written: the next lane's brief quotes it");
+});
+
+test("ADR 0045: a message replayed after a result opens the next turn: the watcher's next look doesn't close stdin mid-turn", async () => {
+  const run = await liveRun({ env: { QUEUE: "1" }, poll: true, onLine: onceAtWork("What are you doing?", (live) => live.deliver()) });
+  assert.equal(run.results.length, 2, `the turn the message opened ran to its result:\n${run.lines.join("\n")}`);
+  assert.match(run.results[1], /"done 2"/);
+  assert.equal(readMessages(run.dir)[0].status, "read");
+});
+
+test("ADR 0045: a message written and never read ends the session after the stall wait; it waits for the next lane", async () => {
+  const run = await liveRun({ env: { DROP: "1" }, stallMs: 300, onLine: onceAtWork("Are you there?", (live) => live.deliver()) });
+  assert.equal(run.results.length, 1);
+  assert.equal(run.r.code, 0, "stdin closed after the wait; it exited by itself");
+  assert.equal(readMessages(run.dir)[0].status, "sent");
 });

@@ -11,8 +11,11 @@ export type Stage = (typeof STAGES)[number];
 /** The stages an agent works in, in order. */
 export const LANES = ["intake", "build", "qa", "review", "regress"] as const;
 export type Lane = (typeof LANES)[number];
-/** ADR 0030 §3: a lane session `kitchen run` started: its pid and process start, and when it ended (finish not yet run). */
-export type LaneSession = { pid: number; start: string | null; ended?: string; pending?: true };
+/**
+ * ADR 0030 §3: a lane session `kitchen run` started: its pid and process start, and when it ended (finish not yet run).
+ * ADR 0045: `live` while it takes the person's messages on its stdin (a Claude lane, stdin still open).
+ */
+export type LaneSession = { pid: number; start: string | null; ended?: string; pending?: true; live?: true };
 export const isLane = (s: string): s is Lane => (LANES as readonly string[]).includes(s);
 export const isActive = (s: Stage) => isLane(s);
 

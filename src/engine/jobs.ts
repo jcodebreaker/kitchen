@@ -68,7 +68,7 @@ import {
   TICKET_ONLY,
   VERIFIED_WORDS,
 } from "./machine.ts";
-import { markRead, operatorNotes, unreadMessages } from "./messages.ts";
+import { markRead, operatorNotes, personSaid, readMessages, unreadMessages } from "./messages.ts";
 import { afterSection, queueSection } from "./others.ts";
 import { type Plan, planWave } from "./plan.ts";
 import { confirmQuestion, numOf, refineQuestion } from "./refine.ts";
@@ -830,7 +830,11 @@ export async function start(
           ? regressSection(mapIn(repo, cfg, wt), job.drive.features)
           : "";
   const others = lane === "intake" ? queueSection(repo, job, listJobs(repo)) : lane === "build" ? afterSection(repo, job, listJobs(repo)) : "";
-  const text = brief(repo, cfg, { ...job, base }, lane, { wt, base, head, notes: operatorNotes(unread), skills: sk.text, caught, others, map });
+  // ADR 0045 §4: build, QA and review read every steer the person sent the job (live or not) as instructions to
+  // respect within the ticket; the unread rest (answers, follow-ups) stays operator notes.
+  const said = lane === "build" || lane === "qa" || lane === "review";
+  const notes = said ? `${operatorNotes(unread.filter((m) => m.kind !== "steer"))}${personSaid(readMessages(dir))}` : operatorNotes(unread);
+  const text = brief(repo, cfg, { ...job, base }, lane, { wt, base, head, notes, skills: sk.text, caught, others, map });
   const briefFile = path.join(roundDir(dir, job.round), `brief-${lane}-m${job.moves}.md`);
   writeAtomic(briefFile, text);
   // The brief quotes why Kitchen refused the last try (earlier(), refusedNote()); the next finish starts clean.
@@ -863,7 +867,8 @@ export async function start(
       ...(wtConfig ? { wtConfig } : {}),
       // ADR 0030 §3: `kitchen run` claims the lane for its session before the session starts: an in-session
       // --restart-stranded leaves it while the run lives.
-      ...(o.by === "run" ? { session: { pid: 0, start: null, pending: true as const } } : {}),
+      // ADR 0045: a Claude lane it runs takes live input from its start, so a message to it says so at once.
+      ...(o.by === "run" ? { session: { pid: 0, start: null, pending: true as const, ...(cfg.agent.tool === "claude" ? { live: true as const } : {}) } } : {}),
     };
     if (tested) j.tested = retested(j.tested, tested);
     j.agentRuns.push({ key, role: ROLE_OF[lane], stage: lane, round: j.round, at: new Date(t0).toISOString(), stream, model });

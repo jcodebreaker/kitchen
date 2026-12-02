@@ -52,7 +52,9 @@ Work
   kitchen merge <id>                     a job held at Ready (ready(held)) into its target: the same checks as an
                                          auto-merge, never main. With staging.merge: pr a person merges its PR on
                                          GitHub instead (ready(PR open)); Kitchen sees it merged or closed
-  kitchen steer <id> "<text>"            a message the job's next agent reads
+  kitchen steer <id> "<text>" [--to <lane>]
+                                         a message the job's next agent reads; --to the lane working now (build,
+                                         qa…): a Claude lane reads it after its current step
   kitchen pause <id> · stop <id> · resume <id> · reject <id>
   kitchen remove <id> · restore <id>     off the dashboard, any stage (a working lane is stopped, an unfinished job
                                          rejected, its worktree removed; a merged one only hidden) · back in view
@@ -119,7 +121,7 @@ const COMMAND_HELP: Record<string, string> = {
     "kitchen status [--json]\n\nThe orchestrator, then one row per job: id, title, stage (* while an agent works on it), round, when it last moved, the merge, the Report.",
   resume: "kitchen resume <id>\n\nWakes a paused job: back to the stage it paused in. On a job whose pause wasn't made yet, cancels it.",
   steer:
-    'kitchen steer <id> "<text>"\n\nA message for a job: the orchestrator hands it to the job\'s next lane agent, quoted as operator notes. The thread is .kitchen/jobs/<id>/messages.jsonl.',
+    'kitchen steer <id> "<text>" [--to <lane or session key>]\n\nA message for a job: the orchestrator hands it to the job\'s next lane agent, quoted as operator notes. With --to the lane working now (or one of its session keys), a Claude lane that kitchen run started reads it after its current step; one that ended, or a Codex lane, leaves it to the next agent. The thread is .kitchen/jobs/<id>/messages.jsonl.',
   pause: "kitchen pause <id>\n\nParks the job (paused, by-you) once its current lane finishes, or now when none works on it.",
   stop: "kitchen stop <id>\n\nParks the job now. A lane agent still working on it finds its result dropped.",
   feedback:
@@ -362,7 +364,7 @@ async function main(argv: string[]): Promise<number> {
     case "refine":
       return (await import("./engine/refine.ts")).refine(repo, need(0, "<id>"), out);
     case "steer":
-      return (await control.steer(repo, need(0, "<id>"), f.pos.slice(1).join(" "), out)).code;
+      return (await control.steer(repo, need(0, "<id>"), f.pos.slice(1).join(" "), out, { to: v("to") })).code;
     case "pause":
       return control.pause(repo, need(0, "<id>"), out);
     case "stop":

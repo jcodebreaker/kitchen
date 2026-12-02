@@ -35,7 +35,7 @@ import {
   STAGES,
   type Stage,
 } from "./machine.ts";
-import { addMessage, checkText, type Message, type MessageKind } from "./messages.ts";
+import { addMessage, checkText, deliveryOf, type Message, type MessageKind } from "./messages.ts";
 import { numOf } from "./refine.ts";
 import { realGh, refuseTarget } from "./staging.ts";
 import { createJob, findJob, intakeCheckoutOf, jobDirOf, shortTitle, updateJob, worktreeOf, writeAtomic } from "./store.ts";
@@ -244,9 +244,18 @@ export async function resume(repo: string, ref: string, out: Out): Promise<numbe
   return 0;
 }
 
-/** `kitchen steer <id> "<text>"`: a message the next lane agent reads. */
-export async function steer(repo: string, ref: string, text: string, out: Out): Promise<{ code: number; message?: Message }> {
+/**
+ * `kitchen steer <id> "<text>" [--to <session>]`: a message the next lane agent reads. ADR 0045: `to`, one of the
+ * job's lane sessions (its key, or the open lane's name): a running Claude lane reads it after its current step; one
+ * that ended (or a Codex lane) leaves it to the next agent, as without `to`.
+ */
+export async function steer(repo: string, ref: string, text: string, out: Out, o: { to?: string } = {}): Promise<{ code: number; message?: Message }> {
   const job = findJob(repo, ref);
+  const to = o.to === undefined ? undefined : o.to === job.running?.lane ? job.running.key : o.to;
+  if (to !== undefined && !job.agentRuns.some((r) => r.key === to)) {
+    out(`${job.id}  not sent: ${o.to} is none of its agents (${job.running ? `the ${job.running.lane} agent works now` : "none works now"})`);
+    return { code: 1 };
+  }
   const t = checkText(text);
   if ("refused" in t) {
     out(`${job.id}  not sent: ${t.refused}`);
@@ -260,15 +269,17 @@ export async function steer(repo: string, ref: string, text: string, out: Out): 
     out(`${job.id}  is ${job.stage}: ${job.stage === "done" || job.stage === "ready" ? `follow up with kitchen feedback ${job.id} "…"` : "nothing to steer"}`);
     return { code: 1 };
   }
-  const message = await addMessage(jobDirOf(repo, job.id), { kind: "steer", text: t.text, stage: job.stage });
+  const message = await addMessage(jobDirOf(repo, job.id), { kind: "steer", text: t.text, stage: job.stage, to });
   appendLedger(repo, { job: job.id, stage: job.stage, round: job.round, event: "steer", key: `${job.id}/steer/${message.id}` });
   out(
     `${job.id}  ${message.id} sent: ${
       job.stage === "paused"
         ? "it is read when you resume"
-        : job.running
-          ? `the next agent reads it (the ${job.running.lane} agent works now)`
-          : "the next agent reads it"
+        : job.running && deliveryOf(message, findJob(repo, job.id).running) === "live"
+          ? `the ${job.running.lane} agent reads it after its current step`
+          : job.running
+            ? `the next agent reads it (the ${job.running.lane} agent works now)`
+            : "the next agent reads it"
     }`,
   );
   return { code: 0, message };

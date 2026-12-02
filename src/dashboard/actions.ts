@@ -58,7 +58,11 @@ export const setRunnerStarter = (f: Starter | null) => {
 const startOrchestrator: Starter = (repo, out) => run(repo, { detach: true }, out);
 
 export const ACTIONS: Record<string, (repo: string, b: Body, out: Out) => Promise<number> | number> = {
-  steer: async (repo, b, out) => (await control.steer(repo, idOf(b), textOf(b), out)).code,
+  /** ADR 0045: `to`, one of the job's lane sessions (its key): a running Claude lane reads it after its current step. */
+  steer: async (repo, b, out) => {
+    if (b.to !== undefined && (typeof b.to !== "string" || b.to.length > 200)) throw new BadRequest("to: a lane session's key");
+    return (await control.steer(repo, idOf(b), textOf(b), out, { to: b.to as string | undefined })).code;
+  },
   answer: (repo, b, out) => {
     const id = idOf(b);
     const j = findJob(repo, id);

@@ -7,13 +7,13 @@ import { type Config, loadConfig, targetOf } from "../config.ts";
 import { testedLine, versionsLine } from "../engine/checked.ts";
 import { type Failure, failureOf } from "../engine/diagnose.ts";
 import { checkFindingKey, criteriaOf, qaDir, readQa } from "../engine/lanes.ts";
-import { CATCH_UP_LIMIT, isActive, isCheck, type Job, prOpen, STAGES, type Stage } from "../engine/machine.ts";
-import { type Message, readMessages } from "../engine/messages.ts";
+import { type AgentRunRef, CATCH_UP_LIMIT, isActive, isCheck, type Job, type Lane, prOpen, STAGES, type Stage } from "../engine/machine.ts";
+import { deliveryOf, type Message, readMessages } from "../engine/messages.ts";
 import { findJob, jobDirOf } from "../engine/store.ts";
 import { listItems, listProposals } from "../inbox/store.ts";
 import { type LedgerLine, readLedger } from "../ledger/append.ts";
 import { activityOf, type Ev } from "./activity.ts";
-import { agentOf, type Crit, critOf, liveStreams, questionOf, STAGE_NAMES, stateOf } from "./data.ts";
+import { AGENT_NAMES, agentOf, type Crit, critOf, liveStreams, questionOf, STAGE_NAMES, stateOf } from "./data.ts";
 
 export type Seg = {
   stage: Stage;
@@ -25,12 +25,35 @@ export type Seg = {
   start: string;
   end: string | null;
   sum: string;
+  /** What isn't one agent's own: Kitchen's lines, asks, the person's messages to the job (not to one agent). */
   evs: (Ev | MsgEv)[];
   calls: number;
   sk?: string[];
+  /** ADR 0045: the step path: each agent session in this step, oldest first. */
+  runs: Run[];
+};
+/** ADR 0045: one agent session, a row on the step path; its conversation is its own activity and what you said to it. */
+export type Run = {
+  key: string;
+  /** Who it is: Intake, Builder, QA, Review, Merge check. */
+  nm: string;
+  /** Its role and model: "builder · sonnet". */
+  who: string;
+  /** run (working now), ok, bad (its lane was refused or sent back), stopped (ended without a finish: stopped, paused). */
+  st: "run" | "ok" | "bad" | "stopped";
+  start: string;
+  end: string | null;
+  /** Its outcome once it ended (finish's line); "" while it works. */
+  sum: string;
+  /** It reads a message after its current step (a Claude lane `kitchen run` started, stdin open). */
+  live: boolean;
+  evs: (Ev | MsgEv)[];
+  calls: number;
+  /** Your messages to it, with how each is read, for its row. */
+  you: { t: string; status: string }[];
 };
 export type MsgEv =
-  | { c: "you"; t: string; at: string; kind: Message["kind"]; status: string; sent: boolean }
+  | { c: "you"; t: string; at: string; kind: Message["kind"]; status: string; sent: boolean; to?: string }
   /** ADR 0032 §3: `diag`, a failed step's three lines and raw output, in place of the raw reason. */
   | { c: "ask"; t: string; at: string; who: string; diag?: Failure }
   | { c: "sys"; t: string; at: string };
@@ -128,14 +151,44 @@ const readyEnd = (to: string, j: Job, target: string): string | null =>
       ? "You said merge: the merge check drives the features it touches first"
       : null;
 
-const msgStatus = (m: Message) =>
-  m.kind === "answer"
-    ? "Answer sent"
-    : m.kind === "follow-up"
-      ? "Sent · reopened for another round"
-      : m.status === "read"
-        ? `Read by the ${m.by}`
-        : "Sent · the next agent reads it";
+/** ADR 0045: a message to one agent says how it is read: after its current step, or by the next agent. */
+const msgStatus = (m: Message, j: Job, nm?: string) => {
+  if (m.kind === "answer") return "Answer sent";
+  if (m.kind === "follow-up") return "Sent · reopened for another round";
+  if (!m.to) return m.status === "read" ? `Read by the ${m.by}` : "Sent · the next agent reads it";
+  const d = deliveryOf(m, j.running);
+  return `Saved on the job · ${
+    d === "read"
+      ? m.via === "live"
+        ? `${nm ?? "it"} read it`
+        : `read by the ${m.by}`
+      : d === "live"
+        ? `${nm ?? "it"} reads this after its current step`
+        : "the next agent reads this"
+  }`;
+};
+
+/** ADR 0045: one agent session as its row on the step path, with its own conversation. */
+function runOf(dir: string, j: Job, r: AgentRunRef, roots: string[]): Run {
+  const lane = r.stage as Lane;
+  const t0 = r.key.split("/").pop();
+  const file = path.join(dir, r.stream ?? path.join("activity", `m${r.key.split("/")[1]?.slice(1)}-${lane}-${t0}.jsonl`));
+  const evs = activityOf(file, roots);
+  const working = j.running?.key === r.key && !r.end;
+  return {
+    key: r.key,
+    nm: AGENT_NAMES[lane] ?? r.role,
+    who: `${r.role}${r.model ? ` · ${r.model}` : ""}`,
+    st: working ? "run" : !r.end ? "stopped" : r.ok === false ? "bad" : "ok",
+    start: r.at,
+    end: r.end ?? null,
+    sum: r.end ? (r.line ?? "") : "",
+    live: working && !!j.running?.session?.live && !j.running.session.ended,
+    evs: evs.slice(-EVENTS_PER_SEG),
+    calls: evs.filter((e) => e.c === "tool").length,
+    you: [],
+  };
+}
 
 export async function detail(repo: string, ref: string): Promise<Detail> {
   const j: Job = findJob(repo, ref);
@@ -160,8 +213,10 @@ export async function detail(repo: string, ref: string): Promise<Detail> {
   const failed = failureOf(dir, j, cfg);
   const close = (m: number, end: string | null, to: string | null, l?: LedgerLine) => {
     const catchUp = !!l?.detail?.catchUp;
-    const evs = liveStreams(dir, m).flatMap((f) => activityOf(f.file, roots));
     const runs = j.agentRuns.filter((r) => r.key.includes(`/m${m}/`));
+    // ADR 0045: each agent session is its own row with its own conversation; the step keeps what is no one agent's.
+    const sessions = runs.map((r) => runOf(dir, j, r, roots));
+    const evs = sessions.length ? [] : liveStreams(dir, m).flatMap((f) => activityOf(f.file, roots));
     const waited = stage === "needs-human" || stage === "needs-info" || stage === "paused" || stage === "ready";
     const who = waited ? "you" : [...new Set(runs.map((r) => `${r.role}${r.model ? ` · ${r.model}` : ""}`))].join(", ");
     const bad = to !== null && !catchUp && sentBack(stage, to);
@@ -187,7 +242,8 @@ export async function detail(repo: string, ref: string): Promise<Detail> {
             : (runs.at(-1)?.line ?? reason)
       ).slice(0, 220),
       evs: evs.slice(-EVENTS_PER_SEG),
-      calls: evs.filter((e) => e.c === "tool").length,
+      calls: sessions.length ? sessions.reduce((a, s) => a + s.calls, 0) : evs.filter((e) => e.c === "tool").length,
+      runs: sessions,
     });
   };
   moves.forEach((l, i) => {
@@ -228,11 +284,25 @@ export async function detail(repo: string, ref: string): Promise<Detail> {
     } else if (state === "rejected") last.st = "skip";
     // ADR 0029 §3: a job waiting for its lane says why on the panel from the card's line (data.json `waiting`).
   }
+  // ADR 0045: a message to one agent goes in its conversation (and under its row); any other in the step it was sent in.
+  const byKey = new Map(tl.flatMap((s) => s.runs.map((r) => [r.key, r] as const)));
   for (const m of readMessages(dir)) {
-    const seg = [...tl].reverse().find((s) => s.start <= m.at) ?? tl[0];
-    if (!seg) continue;
-    const i = seg.evs.findIndex((e) => !!e.at && e.at > m.at);
-    seg.evs.splice(i < 0 ? seg.evs.length : i, 0, { c: "you", t: m.text, at: m.at, kind: m.kind, status: msgStatus(m), sent: m.status === "sent" });
+    const run = m.to ? byKey.get(m.to) : undefined;
+    const ev: MsgEv = {
+      c: "you",
+      t: m.text,
+      at: m.at,
+      kind: m.kind,
+      status: msgStatus(m, j, run?.nm),
+      sent: m.status === "sent",
+      ...(m.to ? { to: m.to } : {}),
+    };
+    if (run) run.you.push({ t: m.text, status: ev.status });
+    const seg = run ? null : ([...tl].reverse().find((s) => s.start <= m.at) ?? tl[0]);
+    const evs = run?.evs ?? seg?.evs;
+    if (!evs) continue;
+    const i = evs.findIndex((e) => !!e.at && e.at > m.at);
+    evs.splice(i < 0 ? evs.length : i, 0, ev);
   }
   // ADR 0022: the first line says where the job came from.
   tl[0]?.evs.unshift({
