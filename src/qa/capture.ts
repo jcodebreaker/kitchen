@@ -107,11 +107,13 @@ export async function page(
     for (const l of failedLines(got.failed)) out(`page: ${l.trim() === l ? l : l.slice(2)}`);
     out(`page: used ${choice.name} (${choice.executable}) instead`);
   }
-  const used = { name: choice.name, version: browser.version() };
+  const used = { name: choice.name, version: "" };
   const errors: string[] = [];
   let ok = true;
   let why = "";
+  // Everything after the launch is in the try: the browser is closed whatever throws, its version too.
   try {
+    used.version = browser.version();
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "en-US", timezoneId: "UTC" });
     const p = await ctx.newPage();
     p.setDefaultTimeout(15_000);
@@ -150,7 +152,7 @@ export async function page(
   } finally {
     await browser.close();
   }
-  await stampCaptures(repo, jid, wt, url, [path.join(dir, `${o.name}.png`), path.join(dir, `${o.name}.txt`)], used);
+  await stampCaptures(repo, jid, wt, url, [path.join(dir, `${o.name}.png`), path.join(dir, `${o.name}.txt`)], used.version ? used : undefined);
   out(
     ok
       ? `page: ${o.name}.png and ${o.name}.txt in ${path.relative(repo, dir)}${errors.length ? ` (${errors.length} console errors)` : ""}`

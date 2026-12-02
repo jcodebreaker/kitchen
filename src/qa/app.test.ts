@@ -128,6 +128,21 @@ test.skipIf(!resolveBrowser({}))("a screenshot after a script, in the installed 
   }
 });
 
+test.skipIf(!resolveBrowser({}))("qa page: a browser whose version can't be read is still closed, the capture failed", async () => {
+  let closed = 0;
+  const fake = {
+    version: () => {
+      throw new Error("no version");
+    },
+    newContext: async () => assert.fail("never reached"),
+    close: async () => void closed++,
+  };
+  const said: string[] = [];
+  assert.equal(await page(root, id, "http://127.0.0.1:9/", { name: "no-version", launch: async () => fake as never }, (l) => said.push(l)), 1);
+  assert.equal(closed, 1, "the browser is closed");
+  assert.equal(said.at(-1), "page: failed: no version (no-version.txt)");
+});
+
 test("qa page and http refuse what isn't this machine or a bad name; down", async () => {
   await assert.rejects(page(root, id, "https://example.com/", { name: "x" }, out), /not this machine/);
   await assert.rejects(http(root, id, "GET", "/", { name: "../escape", headers: [] }, out), /--name/);
