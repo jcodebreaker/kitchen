@@ -238,14 +238,13 @@ export function codexUsage(line: string): Record<string, number> | null {
 
 /**
  * Pure, ADR 0045: what a result line adds to its session's cost, and the session's total after it; null for any other
- * line. A live session has one result per turn, and claude's `total_cost_usd` is the session's running total ("read
- * the latest result rather than summing"): each turn adds what the total grew by. A total that went down is taken as
- * that turn's own cost.
+ * line. A live session has one result per turn, and claude's `total_cost_usd` is the session's running total (a real
+ * two-turn session, fixtures/claude-two-turns.jsonl: 0.00063139, then 0.00074466): each turn adds what it grew by.
  */
 export function turnCost(line: string, total: number): { add: number; total: number } | null {
   const usd = sessionCost(line);
   if (usd === null) return null;
-  return usd >= total ? { add: usd - total, total: usd } : { add: usd, total: total + usd };
+  return { add: Math.max(0, usd - total), total: Math.max(usd, total) };
 }
 
 /** ADR 0045: watch a job's thread (its folder, where messages.jsonl is renamed into place), and poll it every second. */

@@ -375,21 +375,26 @@ test("stream lines: work, codex's tokens", () => {
 });
 
 test("ADR 0045: every turn of a live session counts; a replayed message is input, not work", () => {
-  // Claude's total_cost_usd is the session's running total: three turns add what it grew by, and sum to the last.
+  // A real two-turn session (claude 2.1.334, haiku; a message sent after the first result): total_cost_usd is the
+  // session's running total, so each turn adds what it grew by, here what claude says that turn itself cost.
+  const results = fs
+    .readFileSync(path.join(import.meta.dirname, "fixtures", "claude-two-turns.jsonl"), "utf8")
+    .split("\n")
+    .filter((l) => l.includes('"type":"result"'));
+  assert.equal(results.length, 2);
   let total = 0;
-  const adds = ['{"type":"result","total_cost_usd":0.02}', '{"type":"result","total_cost_usd":0.05}', '{"type":"result","total_cost_usd":0.09}'].map((l) => {
+  const adds = results.map((l) => {
     const c = turnCost(l, total);
     assert.ok(c);
     total = c.total;
     return c.add;
   });
+  const own = results.map((l) => Object.values(JSON.parse(l).model_usage_since_last_result as Record<string, { costUSD: number }>)[0].costUSD);
   assert.deepEqual(
-    adds.map((x) => x.toFixed(2)),
-    ["0.02", "0.03", "0.04"],
+    adds.map((x) => x.toFixed(8)),
+    own.map((x) => x.toFixed(8)),
   );
-  assert.equal(adds.reduce((a, x) => a + x, 0).toFixed(2), "0.09");
-  // A total that went down is that turn's own cost; anything else is no cost.
-  assert.deepEqual(turnCost('{"type":"result","total_cost_usd":0.01}', 0.25), { add: 0.01, total: 0.26 });
+  assert.equal(total, JSON.parse(results[1]).total_cost_usd, "the session's cost is its last result's total");
   assert.equal(turnCost('{"type":"assistant"}', 0.1), null);
   assert.ok(!workLine('{"type":"user","isReplay":true,"message":{"role":"user","content":"brief"}}'));
   assert.ok(workLine('{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":""}]}}'));
