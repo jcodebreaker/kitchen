@@ -42,7 +42,6 @@ async function finishLane(repo: string, id: string, key?: string): Promise<Finis
   const job = findJob(repo, id);
   if (key && job.running && job.running.key !== key)
     return { refused: `${job.id}: the open ${job.running.lane} lane is another run's (${job.running.key}), not ${key}: nothing finished` };
-  const dir = jobDirOf(repo, job.id);
   if (job.archived) return { refused: `${job.id} was removed by the person: this lane's result is dropped` };
   if (!job.running) {
     if (job.stage === "done" && job.mergedBy === "github")
@@ -58,200 +57,220 @@ async function finishLane(repo: string, id: string, key?: string): Promise<Finis
   const tampered =
     (job.worktree && job.worktree !== repo ? await worktreeTampered(repo, job.worktree, job.running.wtConfig) : null) ?? (await movedOthers(repo, job));
   if (tampered) return refuseLane(repo, job, tampered);
-  if (lane === "intake") {
-    await dropIntakeCheckout(repo, job.id);
-    const f = intakeFile(dir);
-    if (!fs.existsSync(f)) return refuseLane(repo, job, `no ${path.relative(repo, f)}`);
-    const i = parseIntake(fs.readFileSync(f, "utf8"), { strict: true });
-    if ("refused" in i) return refuseLane(repo, job, `intake.md: ${i.refused}`);
-    if (i.decision === "REJECT") return moveOn(repo, job, "rejected", `${job.id}  rejected by intake: ${i.reason}`, { reason: i.reason });
-    if (i.decision === "NEEDS-INFO" || i.decision === "REFINE") {
-      const what = i.decision === "REFINE" ? `refine (${i.reason})` : i.question;
-      if (questionsAsked(readRounds(dir)) >= 2)
-        return moveOn(repo, job, "needs-human", `${job.id}  intake asked a third question → needs-human`, {
-          reason: `intake still can't decide after 2 answers: ${what}`,
-        });
-      // ADR 0020: a reply that doesn't settle the readings may be sent back to refine; the two-question limit above
-      // ends it at a person, never at intake guessing.
-      const key = `${job.id}/m${job.moves}`;
-      const question = i.decision === "REFINE" ? refineQuestion(job, i.reason, i.items) : i.question;
-      recordQuestion(dir, { key, question });
-      await new PromptSource(repo).ask(job, { key, text: question });
-      if (i.decision === "NEEDS-INFO") return moveOn(repo, job, "needs-info", `${job.id}  needs-info: ${i.question}`, { reason: i.question });
-      return moveOn(repo, job, "needs-info", `${job.id}  needs-info: refine with you (${i.reason})`, {
-        reason: `refine: ${i.reason}`,
-        patch: (j) => {
-          if (i.title) j.title = shortTitle(i.title) ?? j.title;
-          j.waits = { for: "refine", reason: i.reason, at: new Date().toISOString() };
-        },
-      });
-    }
-    // ADR 0028 §5: `kitchen ticket --check` forces the kind.
-    if (job.check?.forced && i.kind !== "check")
-      return refuseLane(repo, job, `intake.md: the person filed this as a check (kitchen ticket --check): KIND: check, not ${i.kind}`);
-    const check = i.kind === "check";
-    const title = shortTitle(i.title ?? undefined);
-    const accepted = (j: Job) => {
-      if (title) j.title = title;
-      j.kind = i.kind;
-      j.risk = i.risk;
-      j.surfaces = i.surfaces;
-      j.files = i.files;
-      j.after = i.after;
-      if (check) j.check = { ...j.check, ...(i.explore ? { explore: i.explore } : {}) };
-      // ADR 0028 amendment: KEEP: no is built and verified, never merged unless promoted.
-      if (!i.keep) j.keep = false;
-      else delete j.keep;
-    };
-    const what = check ? `check${i.explore ? ` (explore ${i.explore} min)` : ""}` : `${i.kind} ${i.risk}${i.keep ? "" : " (KEEP: no)"}`;
-    // ADR 0020 §3: intake.confirm holds every accepted job for the person's approval (`kitchen approve`).
-    if (cfg.intake.confirm) {
-      const key = `${job.id}/m${job.moves}${CONFIRM_KEY}`;
-      const question = confirmQuestion(job, i.criteria, leftOutOf(dir));
-      recordQuestion(dir, { key, question });
-      await new PromptSource(repo).ask(job, { key, text: question });
-      return moveOn(repo, job, "needs-info", `${job.id}  intake ACCEPT ${what}: ${i.criteria.length} criteria → waits for your approval`, {
-        reason: "confirm: approve the criteria",
-        patch: (j) => {
-          accepted(j);
-          j.waits = { for: "confirm", at: new Date().toISOString() };
-        },
-      });
-    }
-    // ADR 0028 §2: a check goes straight to QA on its target's tip; it has no slices to file.
-    if (check)
-      return moveOn(repo, job, "qa", `${job.id}  intake ACCEPT ${what}: ${i.criteria.length} criteria → qa on ${targetOf(cfg, job)}`, { patch: accepted });
-    // ADR 0020: the later slices are filed when the job goes to Build (with the gate, on approve: the split may change).
-    const filed = await fileSlices(repo, job, i.slices);
-    return moveOn(repo, job, "build", `${job.id}  intake ACCEPT ${what}: ${i.criteria.length} criteria → build${filed}`, { patch: accepted });
-  }
+  if (lane === "intake") return finishIntake(repo, cfg, job);
   const wt = job.worktree || worktreeOf(repo, job.id);
-  if (lane === "build") {
-    // ADR 0047 §4: a join lane that stopped is the person's, whatever it left in the worktree.
-    const joining = job.streams?.phase === "join";
-    const stopped = joining && job.running?.stream ? blockedOf(path.join(dir, job.running.stream)) : null;
-    if (stopped)
-      return moveOn(repo, job, "needs-human", `${job.id}  the join lane stopped: ${stopped} → needs-human`, { reason: `the join lane stopped: ${stopped}` });
-    const dirty = (await git(wt, ["status", "--porcelain"])).stdout.trim();
-    if (dirty) return refuseLane(repo, job, `the worktree has uncommitted changes (commit them): ${dirty.split("\n").slice(0, 5).join("; ")}`);
-    if ((await git(repo, ["merge-base", "--is-ancestor", job.base, job.branch], { allowFail: true })).code)
-      return refuseLane(
-        repo,
-        job,
-        `${job.branch} doesn't contain ${targetOf(cfg, job)}'s ${job.base.slice(0, 7)}: conclude the merge Kitchen started (resolve, git add, git commit)`,
-      );
-    // ADR 0047 §4: the join lane concluded the merge Kitchen left; the streams still to merge go in now (another
-    // conflict: another join lane). The checks below then run on the whole.
-    if (joining) {
-      let left: Job[];
-      try {
-        const m = await mergeStreams(repo, job, streamsOf(repo, job.id));
-        if (m.conflict) {
-          const s: JoinState = { at: new Date().toISOString(), ...m, checks: null };
-          writeJoin(dir, job.round, s);
-          return joinLane(repo, job, joinProblem(s));
-        }
-        left = await unjoined(repo, job, streamsOf(repo, job.id));
-      } catch (e) {
-        return refuseLane(repo, job, firstLine(e));
-      }
-      if (left.length) return refuseLane(repo, job, `${job.branch} lacks ${left.map((k) => k.branch).join(", ")}: every work stream is joined`);
-    }
-    const ahead = Number(await gitOut(repo, ["rev-list", "--count", `${job.base}..${job.branch}`]));
-    if (!ahead) {
-      // ADR 0038: a builder that stopped (`BLOCKED: <why>`) is the person's to decide: no try spent, no retry.
-      const blocked = job.running?.stream ? blockedOf(path.join(dir, job.running.stream)) : null;
-      if (blocked)
-        return moveOn(repo, job, "needs-human", `${job.id}  the builder stopped: ${blocked} → needs-human`, { reason: `the builder stopped: ${blocked}` });
-      return refuseLane(repo, job, `${job.branch} has no commit since ${job.base.slice(0, 7)}: nothing was built`);
-    }
-    const edits = await builderMapEdits(repo, job.base, job.branch, job.mapCommits ?? []);
-    if (edits.length)
-      return refuseLane(
-        repo,
-        job,
-        `the build changed the verify skill (${edits.slice(0, 3).join(", ")}): builders never edit verify-*/, QA keeps the map. Put those files back as they were on ${targetOf(cfg, job)} and commit`,
-      );
-    // ADR 0047 §4: a work stream is done here; the checks run once on the join (its part alone may not pass them).
-    if (job.stream)
-      return moveOn(
-        repo,
-        job,
-        "done",
-        `${job.id}  built (${ahead} commit${ahead === 1 ? "" : "s"}) → done: work stream s${job.stream.n} of ${job.stream.parent} (the checks run on the join)`,
-      );
-    const c = await buildChecks(repo, cfg, job, wt);
-    if (!c.ok)
-      return refuseLane(repo, job, `the checks failed: ${c.bad?.name} (exit ${c.bad?.exit ?? "timeout"}); the log is ${path.relative(repo, c.log)}`, {
-        checks: { ok: false, name: c.bad?.name, exit: c.bad?.exit },
+  if (lane === "build") return finishBuild(repo, cfg, job, wt);
+  if (lane === "qa" && isCheck(job)) return finishCheck(repo, cfg, job);
+  if (lane === "qa") return finishQa(repo, cfg, job, wt);
+  if (lane === "regress") return finishRegress(repo, cfg, job);
+  return finishReview(repo, cfg, job);
+}
+
+/**
+ * Intake's intake.md: rejected, a question for the person, or accepted: to Build, or to QA for a check (held for the
+ * person's approval with intake.confirm).
+ */
+async function finishIntake(repo: string, cfg: Config, job: Job): Promise<Finished> {
+  const dir = jobDirOf(repo, job.id);
+  await dropIntakeCheckout(repo, job.id);
+  const f = intakeFile(dir);
+  if (!fs.existsSync(f)) return refuseLane(repo, job, `no ${path.relative(repo, f)}`);
+  const i = parseIntake(fs.readFileSync(f, "utf8"), { strict: true });
+  if ("refused" in i) return refuseLane(repo, job, `intake.md: ${i.refused}`);
+  if (i.decision === "REJECT") return moveOn(repo, job, "rejected", `${job.id}  rejected by intake: ${i.reason}`, { reason: i.reason });
+  if (i.decision === "NEEDS-INFO" || i.decision === "REFINE") {
+    const what = i.decision === "REFINE" ? `refine (${i.reason})` : i.question;
+    if (questionsAsked(readRounds(dir)) >= 2)
+      return moveOn(repo, job, "needs-human", `${job.id}  intake asked a third question → needs-human`, {
+        reason: `intake still can't decide after 2 answers: ${what}`,
       });
-    const built = await moveOn(
+    // ADR 0020: a reply that doesn't settle the readings may be sent back to refine; the two-question limit above
+    // ends it at a person, never at intake guessing.
+    const key = `${job.id}/m${job.moves}`;
+    const question = i.decision === "REFINE" ? refineQuestion(job, i.reason, i.items) : i.question;
+    recordQuestion(dir, { key, question });
+    await new PromptSource(repo).ask(job, { key, text: question });
+    if (i.decision === "NEEDS-INFO") return moveOn(repo, job, "needs-info", `${job.id}  needs-info: ${i.question}`, { reason: i.question });
+    return moveOn(repo, job, "needs-info", `${job.id}  needs-info: refine with you (${i.reason})`, {
+      reason: `refine: ${i.reason}`,
+      patch: (j) => {
+        if (i.title) j.title = shortTitle(i.title) ?? j.title;
+        j.waits = { for: "refine", reason: i.reason, at: new Date().toISOString() };
+      },
+    });
+  }
+  // ADR 0028 §5: `kitchen ticket --check` forces the kind.
+  if (job.check?.forced && i.kind !== "check")
+    return refuseLane(repo, job, `intake.md: the person filed this as a check (kitchen ticket --check): KIND: check, not ${i.kind}`);
+  const check = i.kind === "check";
+  const title = shortTitle(i.title ?? undefined);
+  const accepted = (j: Job) => {
+    if (title) j.title = title;
+    j.kind = i.kind;
+    j.risk = i.risk;
+    j.surfaces = i.surfaces;
+    j.files = i.files;
+    j.after = i.after;
+    if (check) j.check = { ...j.check, ...(i.explore ? { explore: i.explore } : {}) };
+    // ADR 0028 amendment: KEEP: no is built and verified, never merged unless promoted.
+    if (!i.keep) j.keep = false;
+    else delete j.keep;
+  };
+  const what = check ? `check${i.explore ? ` (explore ${i.explore} min)` : ""}` : `${i.kind} ${i.risk}${i.keep ? "" : " (KEEP: no)"}`;
+  // ADR 0020 §3: intake.confirm holds every accepted job for the person's approval (`kitchen approve`).
+  if (cfg.intake.confirm) {
+    const key = `${job.id}/m${job.moves}${CONFIRM_KEY}`;
+    const question = confirmQuestion(job, i.criteria, leftOutOf(dir));
+    recordQuestion(dir, { key, question });
+    await new PromptSource(repo).ask(job, { key, text: question });
+    return moveOn(repo, job, "needs-info", `${job.id}  intake ACCEPT ${what}: ${i.criteria.length} criteria → waits for your approval`, {
+      reason: "confirm: approve the criteria",
+      patch: (j) => {
+        accepted(j);
+        j.waits = { for: "confirm", at: new Date().toISOString() };
+      },
+    });
+  }
+  // ADR 0028 §2: a check goes straight to QA on its target's tip; it has no slices to file.
+  if (check)
+    return moveOn(repo, job, "qa", `${job.id}  intake ACCEPT ${what}: ${i.criteria.length} criteria → qa on ${targetOf(cfg, job)}`, { patch: accepted });
+  // ADR 0020: the later slices are filed when the job goes to Build (with the gate, on approve: the split may change).
+  const filed = await fileSlices(repo, job, i.slices);
+  return moveOn(repo, job, "build", `${job.id}  intake ACCEPT ${what}: ${i.criteria.length} criteria → build${filed}`, { patch: accepted });
+}
+
+/** A Build lane (a work stream's, a join lane's): the worktree clean, the branch ahead of its base, the checks green. */
+async function finishBuild(repo: string, cfg: Config, job: Job, wt: string): Promise<Finished> {
+  const dir = jobDirOf(repo, job.id);
+  // ADR 0047 §4: a join lane that stopped is the person's, whatever it left in the worktree.
+  const joining = job.streams?.phase === "join";
+  const stopped = joining && job.running?.stream ? blockedOf(path.join(dir, job.running.stream)) : null;
+  if (stopped)
+    return moveOn(repo, job, "needs-human", `${job.id}  the join lane stopped: ${stopped} → needs-human`, { reason: `the join lane stopped: ${stopped}` });
+  const dirty = (await git(wt, ["status", "--porcelain"])).stdout.trim();
+  if (dirty) return refuseLane(repo, job, `the worktree has uncommitted changes (commit them): ${dirty.split("\n").slice(0, 5).join("; ")}`);
+  if ((await git(repo, ["merge-base", "--is-ancestor", job.base, job.branch], { allowFail: true })).code)
+    return refuseLane(
       repo,
       job,
-      "qa",
-      `${job.id}  ${joining ? `joined its work streams (${ahead} commits)` : `built (${ahead} commit${ahead === 1 ? "" : "s"})`}, checks pass → qa`,
-      {
-        patch: (j) => {
-          if (j.streams) j.streams.phase = "joined";
-        },
-      },
+      `${job.branch} doesn't contain ${targetOf(cfg, job)}'s ${job.base.slice(0, 7)}: conclude the merge Kitchen started (resolve, git add, git commit)`,
     );
-    // ADR 0047: joined, the streams' worktrees and branches go.
-    return joining ? { ...built, line: `${built.line}${await dropStreams(repo, job)}` } : built;
-  }
-  if (lane === "qa" && isCheck(job)) return finishCheck(repo, cfg, job);
-  if (lane === "qa") {
-    await stopApp(repo, job.id);
-    const qa = readQa(dir, job.round, criteriaOf(dir), { strict: true });
-    if ("refused" in qa) return refuseLane(repo, job, `QA: ${qa.refused}`);
-    if (qa.verdict === "INCOMPLETE") return qaIncomplete(repo, job, qa);
-    // ADR 0022: what QA saw beyond the criteria goes to the outer loop's inbox (Kitchen findings).
-    await addFindings(repo, qaFindings(job.id, job.round, qaDir(dir, job.round)));
-    if (qa.verdict === "PASS") {
-      // ADR 0027 §3: a map update never blocks a tested change: whatever fails writing it is said, and the job moves on.
-      const ad = await admitMap(repo, wt, qaDir(dir, job.round), {
-        base: job.base,
-        changes: changesOf(dir),
-        message: `Map updates from QA (job ${job.id}, round ${job.round})`,
-        cfg,
-      }).catch((e) => ({ files: [], sha: null, changes: [], skipped: firstLine(e) }) as Admitted);
-      if ("refused" in ad) return refuseLane(repo, job, `QA's map update: ${ad.refused}`);
-      if (ad.files.length && !ad.skipped) writeMapChanges(dir, ad.changes);
-      // ADR 0028 amendment: KEEP: no ends here, verified and not merged; the branch stays for `kitchen promote`.
-      if (job.keep === false) {
-        const head = (await revParse(repo, job.branch)) ?? "";
-        return moveOn(repo, job, "done", `${job.id}  QA PASS (${passCount(qa)}) → done: ${VERIFIED_WORDS} (KEEP: no; kitchen promote ${job.id} merges it)`, {
-          patch: (j) => {
-            if (ad.sha) j.mapCommits = [...(j.mapCommits ?? []), ad.sha];
-            if (ad.skipped) j.mapSkipped = ad.skipped;
-            j.verified = { words: VERIFIED_WORDS, head, at: new Date().toISOString() };
-          },
-        });
+  // ADR 0047 §4: the join lane concluded the merge Kitchen left; the streams still to merge go in now (another
+  // conflict: another join lane). The checks below then run on the whole.
+  if (joining) {
+    let left: Job[];
+    try {
+      const m = await mergeStreams(repo, job, streamsOf(repo, job.id));
+      if (m.conflict) {
+        const s: JoinState = { at: new Date().toISOString(), ...m, checks: null };
+        writeJoin(dir, job.round, s);
+        return joinLane(repo, job, joinProblem(s));
       }
-      const kept = [
-        ad.sha ? `map ${ad.files.join(", ")} committed (${ad.sha.slice(0, 7)})` : "",
-        ad.note ?? "",
-        ad.skipped ? skippedLine(ad.skipped) : "",
-      ].filter(Boolean);
-      return moveOn(repo, job, "review", `${job.id}  QA PASS (${passCount(qa)})${kept.map((k) => ` · ${k}`).join("")} → review`, {
+      left = await unjoined(repo, job, streamsOf(repo, job.id));
+    } catch (e) {
+      return refuseLane(repo, job, firstLine(e));
+    }
+    if (left.length) return refuseLane(repo, job, `${job.branch} lacks ${left.map((k) => k.branch).join(", ")}: every work stream is joined`);
+  }
+  const ahead = Number(await gitOut(repo, ["rev-list", "--count", `${job.base}..${job.branch}`]));
+  if (!ahead) {
+    // ADR 0038: a builder that stopped (`BLOCKED: <why>`) is the person's to decide: no try spent, no retry.
+    const blocked = job.running?.stream ? blockedOf(path.join(dir, job.running.stream)) : null;
+    if (blocked)
+      return moveOn(repo, job, "needs-human", `${job.id}  the builder stopped: ${blocked} → needs-human`, { reason: `the builder stopped: ${blocked}` });
+    return refuseLane(repo, job, `${job.branch} has no commit since ${job.base.slice(0, 7)}: nothing was built`);
+  }
+  const edits = await builderMapEdits(repo, job.base, job.branch, job.mapCommits ?? []);
+  if (edits.length)
+    return refuseLane(
+      repo,
+      job,
+      `the build changed the verify skill (${edits.slice(0, 3).join(", ")}): builders never edit verify-*/, QA keeps the map. Put those files back as they were on ${targetOf(cfg, job)} and commit`,
+    );
+  // ADR 0047 §4: a work stream is done here; the checks run once on the join (its part alone may not pass them).
+  if (job.stream)
+    return moveOn(
+      repo,
+      job,
+      "done",
+      `${job.id}  built (${ahead} commit${ahead === 1 ? "" : "s"}) → done: work stream s${job.stream.n} of ${job.stream.parent} (the checks run on the join)`,
+    );
+  const c = await buildChecks(repo, cfg, job, wt);
+  if (!c.ok)
+    return refuseLane(repo, job, `the checks failed: ${c.bad?.name} (exit ${c.bad?.exit ?? "timeout"}); the log is ${path.relative(repo, c.log)}`, {
+      checks: { ok: false, name: c.bad?.name, exit: c.bad?.exit },
+    });
+  const built = await moveOn(
+    repo,
+    job,
+    "qa",
+    `${job.id}  ${joining ? `joined its work streams (${ahead} commits)` : `built (${ahead} commit${ahead === 1 ? "" : "s"})`}, checks pass → qa`,
+    {
+      patch: (j) => {
+        if (j.streams) j.streams.phase = "joined";
+      },
+    },
+  );
+  // ADR 0047: joined, the streams' worktrees and branches go.
+  return joining ? { ...built, line: `${built.line}${await dropStreams(repo, job)}` } : built;
+}
+
+/** QA's verdict on a job (a check's is finishCheck): PASS to review (or done, KEEP: no), FAIL back to Build. */
+async function finishQa(repo: string, cfg: Config, job: Job, wt: string): Promise<Finished> {
+  const dir = jobDirOf(repo, job.id);
+  await stopApp(repo, job.id);
+  const qa = readQa(dir, job.round, criteriaOf(dir), { strict: true });
+  if ("refused" in qa) return refuseLane(repo, job, `QA: ${qa.refused}`);
+  if (qa.verdict === "INCOMPLETE") return qaIncomplete(repo, job, qa);
+  // ADR 0022: what QA saw beyond the criteria goes to the outer loop's inbox (Kitchen findings).
+  await addFindings(repo, qaFindings(job.id, job.round, qaDir(dir, job.round)));
+  if (qa.verdict === "PASS") {
+    // ADR 0027 §3: a map update never blocks a tested change: whatever fails writing it is said, and the job moves on.
+    const ad = await admitMap(repo, wt, qaDir(dir, job.round), {
+      base: job.base,
+      changes: changesOf(dir),
+      message: `Map updates from QA (job ${job.id}, round ${job.round})`,
+      cfg,
+    }).catch((e) => ({ files: [], sha: null, changes: [], skipped: firstLine(e) }) as Admitted);
+    if ("refused" in ad) return refuseLane(repo, job, `QA's map update: ${ad.refused}`);
+    if (ad.files.length && !ad.skipped) writeMapChanges(dir, ad.changes);
+    // ADR 0028 amendment: KEEP: no ends here, verified and not merged; the branch stays for `kitchen promote`.
+    if (job.keep === false) {
+      const head = (await revParse(repo, job.branch)) ?? "";
+      return moveOn(repo, job, "done", `${job.id}  QA PASS (${passCount(qa)}) → done: ${VERIFIED_WORDS} (KEEP: no; kitchen promote ${job.id} merges it)`, {
         patch: (j) => {
           if (ad.sha) j.mapCommits = [...(j.mapCommits ?? []), ad.sha];
           if (ad.skipped) j.mapSkipped = ad.skipped;
-          else if (ad.files.length) delete j.mapSkipped;
+          j.verified = { words: VERIFIED_WORDS, head, at: new Date().toISOString() };
         },
       });
     }
-    const bad = qa.criteria.filter((c) => c.result === "FAIL" && !c.id.startsWith("R-")).map((c) => c.id);
-    if (outOfRounds(job))
-      return moveOn(repo, job, "needs-human", `${job.id}  QA FAIL ${bad.join(", ")}, out of rounds → needs-human`, {
-        reason: `QA failed ${bad.join(", ")} after ${job.roundLimit} rounds`,
-      });
-    return moveOn(repo, job, "build", `${job.id}  QA FAIL ${bad.join(", ")} → build (round ${job.round + 1})`);
+    const kept = [
+      ad.sha ? `map ${ad.files.join(", ")} committed (${ad.sha.slice(0, 7)})` : "",
+      ad.note ?? "",
+      ad.skipped ? skippedLine(ad.skipped) : "",
+    ].filter(Boolean);
+    return moveOn(repo, job, "review", `${job.id}  QA PASS (${passCount(qa)})${kept.map((k) => ` · ${k}`).join("")} → review`, {
+      patch: (j) => {
+        if (ad.sha) j.mapCommits = [...(j.mapCommits ?? []), ad.sha];
+        if (ad.skipped) j.mapSkipped = ad.skipped;
+        else if (ad.files.length) delete j.mapSkipped;
+      },
+    });
   }
-  if (lane === "regress") return finishRegress(repo, cfg, job);
-  // review
+  const bad = qa.criteria.filter((c) => c.result === "FAIL" && !c.id.startsWith("R-")).map((c) => c.id);
+  if (outOfRounds(job))
+    return moveOn(repo, job, "needs-human", `${job.id}  QA FAIL ${bad.join(", ")}, out of rounds → needs-human`, {
+      reason: `QA failed ${bad.join(", ")} after ${job.roundLimit} rounds`,
+    });
+  return moveOn(repo, job, "build", `${job.id}  QA FAIL ${bad.join(", ")} → build (round ${job.round + 1})`);
+}
+
+/** The review: the branch unmoved, BLOCKING back to Build, PASS to the merge or the hold. */
+async function finishReview(repo: string, cfg: Config, job: Job): Promise<Finished | { refused: string }> {
+  const dir = jobDirOf(repo, job.id);
   const head = await revParse(repo, job.branch);
-  if (job.running.head && head !== job.running.head)
+  if (job.running?.head && head !== job.running.head)
     return refuseLane(repo, job, `${job.branch} moved during review (${job.running.head.slice(0, 7)} → ${head?.slice(0, 7)}): a reviewer never commits`);
   const rv = readReview(dir, job.round);
   if ("refused" in rv) return refuseLane(repo, job, `review: ${rv.refused}`);
