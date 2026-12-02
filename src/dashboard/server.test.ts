@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, test } from "vitest";
 import * as control from "../engine/control.ts";
+import { BY_YOU, BY_YOU_STOPPED } from "../engine/machine.ts";
 import { findJob, jobDirOf } from "../engine/store.ts";
 import { setRunnerStarter } from "./actions.ts";
 import { laneOf, stateOf } from "./data.ts";
@@ -131,4 +132,20 @@ test("ADR 0032 §3: Reply on a merge that keeps failing sends it to Build; `to` 
   const r = (await (await post("answer", { id, text: "rebase it", to: "build" })).json()) as { ok: boolean; lines: string[] };
   assert.equal(r.ok, true, r.lines.join());
   assert.equal(findJob(root, id).stage, "build");
+});
+
+test("the panel says who paused a job by its exact reason, as the card does", async () => {
+  await control.ticket(root, "Pause me", () => {});
+  const id = findJob(root, "4").id;
+  const f = path.join(jobDirOf(root, id), "job.json");
+  const sum = async (reason: string) => {
+    const j = JSON.parse(fs.readFileSync(f, "utf8"));
+    Object.assign(j, { stage: "paused", pausedFrom: "build", pausedReason: reason });
+    fs.writeFileSync(f, JSON.stringify(j));
+    const det = (await (await fetch(`${base}/jobs/${id}/detail.json`)).json()) as { tl: { sum: string }[] };
+    return det.tl.at(-1)?.sum;
+  };
+  assert.equal(await sum(BY_YOU_STOPPED), "Stopped by you");
+  assert.equal(await sum(BY_YOU), "Paused by you");
+  assert.equal(await sum("the runner stopped: out of disk"), "Paused");
 });
