@@ -7,8 +7,9 @@ now and what doesn't.
 
 - **Guard hooks on every tool call (Claude Code).** `kitchen init` installs Claude Code hooks into
   `.claude/settings.json` (Python 3, standard library). They run for every Claude lane session `kitchen run` starts
-  (each starts in the repo, so the repo's hooks load, and `KITCHEN_JOB` binds it to its job), and for an in-session
-  `/kitchen run` and its lane subagents (project hooks run inside subagents too). `kitchen run` brings the installed
+  (each starts in the repo, so the repo's hooks load, and `KITCHEN_JOB` binds it to its job). Sous-chef's session has
+  its own guard (`hooks/guard-sous-chef.py`: no merge, no promote, no push to staging or main, no writes to project
+  code). `kitchen run` brings the installed
   hook scripts up to date before it starts. They don't run for Codex lanes: see below.
   - `guard-secrets`: no reading or piping `.env*` files (the example files stay readable), SSH keys, `.npmrc`,
     credentials files, `.pem`.
@@ -100,8 +101,7 @@ now and what doesn't.
 - **Evidence is plain files.** The stamps say where a capture came from, but Kitchen doesn't check them, and a
   capture with no `.meta.json` (a file the agent made by hand) reads the same. A lane agent can write files with Bash; the evidence's integrity rests on QA running in its own lane and on Kitchen's checks
   when it reads it. An agent that wanted to fake a screenshot could.
-- **An in-session agent can't be killed.** Under `kitchen run`, `kitchen stop <id>` ends the lane's session at once.
-  Under `/kitchen run` in your own Claude Code session, it parks the job and drops the agent's result; the subagent
-  itself finishes its current work.
+- **A stopped lane ends at once.** Under `kitchen run`, `kitchen stop <id>` ends the lane's session at once (the
+  in-session `/kitchen run`, whose subagents couldn't be killed, is retired: ADR 0046).
 - The real-GitHub merge path is built and tested against a `gh` stand-in and a local bare repository; its first run
   on a real GitHub repository is still owed.

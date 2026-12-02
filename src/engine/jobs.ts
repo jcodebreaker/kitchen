@@ -1,5 +1,5 @@
 // `kitchen job …` (ADR 0016 §1): the verbs the orchestrator moves jobs with. Kitchen stays the single writer of job
-// state; the orchestrator (the `/kitchen run` session) only calls these, and a lane agent only writes its files.
+// state; the orchestrator (`kitchen run`'s scheduler) only calls these, and a lane agent only writes its files.
 //
 //   next [--json] [--restart-stranded]   the next wave (plan.ts): which lanes to start now, what waits and why
 //   start <id> <lane> [--restart]        open a lane: the worktree (build), the brief, the agent's prompt and model
