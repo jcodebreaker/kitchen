@@ -56,6 +56,13 @@ export function finalLine(line: string): boolean {
 
 export type Session = { code: number; error?: string; pid?: number };
 
+/**
+ * ADR 0045: how long an idle live session (its turn ended) may stay silent with a message written to it and not read
+ * before its stdin closes. Claude reads a queued message as soon as a turn ends (the spike: within the same second),
+ * so a minute leaves room for a slow API start or a retry, and still ends a session whose message was lost.
+ */
+export const LIVE_STALL_MS = 60_000;
+
 /** ADR 0045: the thread as a live session sees it: its unread messages (as it reads them), and that it read one. */
 export type Mailbox = { unread(): { id: string; text: string }[]; read(id: string): unknown };
 
@@ -91,15 +98,18 @@ export class LiveInput {
   /** Written and not yet replayed, by message id. */
   private readonly sent = new Map<string, { uuid: string; text: string }>();
   private readonly written = new Set<string>();
-  /** A result ended the last turn, and nothing was written since. */
+  /** A result ended the last turn, and no turn started since (nothing written, nothing read). */
   private idle = false;
   private readonly hooks: (() => void)[] = [];
   closed = false;
   private readonly first: string;
   private readonly box: Mailbox;
-  constructor(first: string, box: Mailbox) {
+  private readonly stallMs: number;
+  private stall: NodeJS.Timeout | undefined;
+  constructor(first: string, box: Mailbox, o: { stallMs?: number } = {}) {
     this.first = first;
     this.box = box;
+    this.stallMs = o.stallMs ?? LIVE_STALL_MS;
   }
 
   /** Called once stdin is closed (done, an error result, or the session gone). */
@@ -135,15 +145,22 @@ export class LiveInput {
       this.idle = false;
     }
     if (this.idle && !this.sent.size) this.close();
+    // Idle with a message written and not read: the session reads it at once as its next turn starts. Silence that
+    // long means it never will (a line the CLI dropped): stdin closes, and the message waits for the next lane.
+    else if (this.idle && !this.stall) this.stall = setTimeout(() => this.close(), this.stallMs);
   }
 
-  /** Each stdout line: a replay marks its message read; a result ends the turn. */
+  /** Each stdout line: a replay marks its message read (and opens the turn that answers it); a result ends a turn. */
   line(l: string): void {
+    clearTimeout(this.stall);
+    this.stall = undefined;
     const r = replayOf(l);
     if (r) {
       const byUuid = [...this.sent].find(([, s]) => s.uuid === r.uuid);
       const hit = byUuid ?? [...this.sent].find(([, s]) => s.text.trim() === r.text.trim());
       if (hit) {
+        // Read after a result, it starts a turn that lasts until that turn's own result.
+        this.idle = false;
         this.sent.delete(hit[0]);
         void Promise.resolve()
           .then(() => this.box.read(hit[0]))
@@ -158,6 +175,7 @@ export class LiveInput {
   }
 
   close(): void {
+    clearTimeout(this.stall);
     if (this.closed) return;
     this.closed = true;
     try {
