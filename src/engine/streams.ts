@@ -12,6 +12,7 @@ import { matchPath } from "./lanes.ts";
 import { JOIN_LIMIT, type Job, streamId } from "./machine.ts";
 import { dropTrial } from "./staging.ts";
 import { createStream, jobDirOf, kitchenMoves, roundDir, shortTitle, streamsOf, updateJob, worktreeOf, writeAtomic } from "./store.ts";
+import { fence } from "./text.ts";
 
 export type Stream = { name: string; goal: string; owns: string[] };
 /** Intake's split: the streams, in order, and the shared contract every stream's brief quotes word for word. */
@@ -25,11 +26,6 @@ const list = (v: string) =>
     .split(/[,\s]+/)
     .map((x) => x.replace(/^[`'"]+|[`'".;]+$/g, ""))
     .filter((x) => x && !/^(none|-|n\/a)$/i.test(x));
-const fence = (s: string) => {
-  let f = "~~~~";
-  while (s.includes(f)) f += "~";
-  return f;
-};
 
 const GLOB = /[*?[]/;
 const norm = (f: string) => f.replace(/^\.\//, "").replace(/\/+$/, "");

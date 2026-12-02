@@ -12,7 +12,7 @@ import { failureOf } from "./diagnose.ts";
 import { criteriaOf, leftOutOf, qaDir, readMeta, readQa, readReview, regressDir, reviewChecks } from "./lanes.ts";
 import { isCheck, type Job, prOpen, TICKET_ONLY } from "./machine.ts";
 import { readMessages } from "./messages.ts";
-import { findJob, JOB_ID, jobDirOf, writeAtomic } from "./store.ts";
+import { findJob, jobDirOf, numOf, writeAtomic } from "./store.ts";
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] as string);
 const MAX_TEXT = 6000;
@@ -106,9 +106,7 @@ export function renderReport(repo: string, job: Job, o: { diff?: { p: string; a:
     );
   // ADR 0020: the later slices of a ticket split with you, which Kitchen filed as their own tickets.
   if (job.slices?.length)
-    checks.push(
-      `Split with you: the rest is filed as ${job.slices.map((x) => `${esc(JOB_ID.exec(x.id)?.[1] ?? x.id)} “${esc(titleOf(repo, x.id) ?? x.text)}”`).join(", ")}.`,
-    );
+    checks.push(`Split with you: the rest is filed as ${job.slices.map((x) => `${esc(numOf(x.id))} “${esc(titleOf(repo, x.id) ?? x.text)}”`).join(", ")}.`);
   if (job.approved) checks.push(`Criteria approved by you on ${esc(job.approved.slice(0, 10))}, before the build.`);
   const leftOut = leftOutOf(dir);
   if (leftOut) checks.push(`Left out by intake (not in your ticket; file it separately if you want it): ${esc(leftOut)}`);

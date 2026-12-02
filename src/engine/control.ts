@@ -39,9 +39,8 @@ import {
 } from "./machine.ts";
 import { addMessage, checkText, deliveryOf, type Message, type MessageKind, readMessages, SOUS_CHEF } from "./messages.ts";
 import { addNote, type Note, readNotes } from "./notes.ts";
-import { numOf } from "./refine.ts";
 import { realGh, refuseTarget } from "./staging.ts";
-import { createJob, findJob, intakeCheckoutOf, jobDirOf, shortTitle, streamsOf, updateJob, worktreeOf, writeAtomic } from "./store.ts";
+import { createJob, findJob, intakeCheckoutOf, jobDirOf, numOf, shortTitle, streamsOf, updateJob, worktreeOf, writeAtomic } from "./store.ts";
 
 export type Out = (line: string) => void;
 

@@ -12,7 +12,8 @@ import { clarificationsSection, readRounds } from "./clarify.ts";
 import { type Criterion, claimOf, intakeFile, readIntake } from "./lanes.ts";
 import type { Job, RefineReason } from "./machine.ts";
 import { stagingTip } from "./staging.ts";
-import { findJob, JOB_ID, jobDirOf, writeAtomic } from "./store.ts";
+import { findJob, jobDirOf, numOf, writeAtomic } from "./store.ts";
+import { fence } from "./text.ts";
 
 export type Out = (line: string) => void;
 
@@ -37,8 +38,8 @@ const START_FROM: Record<RefineReason, string> = {
   terms: "Settle what each word means in this repo, against the code and GLOSSARY.md, and which one the ticket means.",
 };
 
-/** The job's number (`004`), as a person types it. */
-export const numOf = (id: string) => JOB_ID.exec(id)?.[1] ?? id;
+/** The job's number lives with its id (store.ts); its importers here keep it. */
+export { numOf };
 
 /** The question a refine job asks: in question.md (the dashboard) and in the clarification thread (intake). */
 export function refineQuestion(job: Pick<Job, "id">, reason: RefineReason, items: string[]): string {
@@ -66,12 +67,6 @@ const localTime = (iso: string) => {
   const d = new Date(iso);
   const p = (x: number) => String(x).padStart(2, "0");
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
-};
-
-const fence = (s: string) => {
-  let f = "~~~~";
-  while (s.includes(f)) f += "~";
-  return f;
 };
 
 /** The refine brief: what the session reads before it grills the person. Pure apart from reading the repo. */

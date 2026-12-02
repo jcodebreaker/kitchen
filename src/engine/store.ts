@@ -31,6 +31,8 @@ export function checksFile(jobDir: string, round: number): string {
 
 /** A job's id: `<number>-<slug>`, and `.s<n>` for one of its work streams (ADR 0047). */
 export const JOB_ID = /^(\d{3,})-[a-z0-9-]{1,48}(?:\.s[1-9])?$/;
+/** The job's number (`004`), as a person types it. */
+export const numOf = (id: string) => JOB_ID.exec(id)?.[1] ?? id;
 
 /** Pure: a short slug from a title. */
 export function slugify(title: string): string {
