@@ -9,6 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
 import { claudeBin } from "../agents/find-bin.ts";
+import { withOwnKitchen } from "../agents/own-kitchen.ts";
 import { claudeLaneEnv, readLaneSetup } from "../agents/provider.ts";
 import { finalLine, LiveInput, runAgentSession } from "../agents/session.ts";
 import { DEFAULT_MODELS } from "../config.ts";
@@ -121,7 +122,7 @@ export function primer(repos: string[], events: KitchenEvent[], open: string[]):
 /** Pure: a line the person typed, as the session reads it. */
 export const typedMessage = (l: string) => `The person, in your terminal:\n${l}`;
 
-export async function sousChef(o: { model?: string; cli: string; tickMs?: number; bin?: string[] }, out: Out = (l) => console.log(l)): Promise<number> {
+export async function sousChef(o: { model?: string; tickMs?: number; bin?: string[] }, out: Out = (l) => console.log(l)): Promise<number> {
   const dir = sousChefDir();
   fs.mkdirSync(dir, { recursive: true });
   const lock = tryFileLock(path.join(dir, "host.lock"));
@@ -132,10 +133,6 @@ export async function sousChef(o: { model?: string; cli: string; tickMs?: number
   const tty = !!process.stdout.isTTY;
   const p = tty ? ANSI : PLAIN;
   const model = o.model ?? DEFAULT_MODELS.claude.strong;
-  // The session's `kitchen` is this very build (whatever PATH says).
-  const bin = path.join(dir, "bin");
-  fs.mkdirSync(bin, { recursive: true });
-  fs.writeFileSync(path.join(bin, "kitchen"), `#!/bin/sh\nexec '${process.execPath}' '${o.cli}' "$@"\n`, { mode: 0o755 });
   fs.mkdirSync(bugsDir(), { recursive: true });
   const checkout = kitchenCheckout();
   const role = rolePrompt(fs.readFileSync(ROLE, "utf8"), { bugs: bugsDir(), source: KITCHEN_SOURCE, checkout });
@@ -145,9 +142,9 @@ export async function sousChef(o: { model?: string; cli: string; tickMs?: number
   const env = (): NodeJS.ProcessEnv => {
     const e = { ...claudeLaneEnv(process.env, setup.claude) };
     for (const k of [...SCRUBBED, "KITCHEN_ORCHESTRATOR", "KITCHEN_JOB"]) delete e[k];
+    // ADR 0049: the session's `kitchen` is this very build (whatever PATH says).
     return {
-      ...e,
-      PATH: `${bin}${path.delimiter}${process.env.PATH ?? ""}`,
+      ...withOwnKitchen(e),
       KITCHEN_SOUS_CHEF: "1",
       // The guard: what it may write (its own folder, bug reports, a refine's glossary and ADRs, Kitchen's checkout).
       KITCHEN_SOUS_CHEF_WRITABLE: [path.dirname(dir), ...(checkout ? [KITCHEN_SOURCE] : [])].join(path.delimiter),
