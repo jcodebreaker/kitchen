@@ -910,7 +910,7 @@ const stp=j=>steps(j)[sidx(j)]||{nm:""};
 const stopped=j=>j.pausedBy==="stop";
 /* you, run (working, paused or waiting) or done (finished, rejected, stopped by you): the List's sections and every count. */
 /* ADR 0046: Sous-chef watches (its heartbeat); an answer goes to it for its own question, or a ticket it refines. */
-const sousOn=()=>!!(snap&&snap.sousChef&&snap.sousChef.running);
+const sousOn=()=>!!(snap&&snap.sousChef&&snap.sousChef.running&&snap.sousChef.responding);
 const toSous=j=>!!j.sousAsk||(sousOn()&&!!j.waits&&j.waits.for==="refine");
 const group=j=>j.state==="you"?"you":stopped(j)?"done":j.state==="run"||j.state==="paused"?"run":"done";
 /* What the composer and the controls act on: a stopped job still takes a note and a Resume, like a paused one. */
@@ -922,8 +922,8 @@ const secsOf=j=>j.secs0+(ended(j)?0:(performance.now()-j.at0)/1000);
 const since=iso=>Math.max(0,(Date.now()-Date.parse(iso))/1000);
 const short=s=>s<60?Math.floor(s)+"s":s<3600?Math.floor(s/60)+"m":s<86400?Math.floor(s/3600)+"h":Math.floor(s/86400)+"d";
 /* Running: time in this stage. Needs you: how long it has waited. Paused: frozen at the time it ran before the pause. */
-function timerHTML(j){if(j.state==="you")return `<i>waiting</i> ${short(since(j.movedAt))}`;if(j.state==="paused")return clock(j.pausedSecs||0);return clock(since(j.movedAt))}
-function timerTitle(j){return j.state==="you"?"Waiting for you since "+hhmm(j.movedAt):j.state==="paused"?"Ran this long in the stage before it was paused":"Time in this stage"}
+function timerHTML(j){if(j.state==="you")return `<i>waiting</i> ${short(since(j.sousAsk?j.sousAsk.at:j.movedAt))}`;if(j.state==="paused")return clock(j.pausedSecs||0);return clock(since(j.movedAt))}
+function timerTitle(j){return j.state==="you"?"Waiting for you since "+hhmm(j.sousAsk?j.sousAsk.at:j.movedAt):j.state==="paused"?"Ran this long in the stage before it was paused":"Time in this stage"}
 let view="list";try{view=localStorage.getItem("kitchen.view")==="board"?"board":"list"}catch(e){}
 try{const t=localStorage.getItem("kitchen.theme");if(t)document.documentElement.dataset.theme=t}catch(e){}
 let drafts={},expanded=null,open=null,tab="activity",openSegs=new Set(),sel=null,fresh=new Set(),just=new Set(),pending={},sigs={},typing=new Map();
@@ -1229,7 +1229,7 @@ function composerHTML(j,where="row"){
   const hint=sc?"Sous-chef reads your answer and carries on":cf?"Approve builds it on these criteria; a change goes back to intake":rf?"Your answer goes back to intake as your own words":mg?"Your reply goes back to Build":g==="you"?`${Agent(j)} is waiting for you`:g==="done"?"This starts round "+(j.round+1):j.state==="paused"?"Paused. It reads this when you resume":g==="run"?"Goes to its next lane":"Starts round "+(j.round+1);
   const chips=g==="run"&&j.state!=="paused"?(j.kind==="check"?["Also check it on a phone width","Try an edge case too"]:["Add a test for this","Keep the diff minimal"]):[];
   const ctl=g==="run"&&where==="panel"?"":g==="run"?`<button type="button" class="btn ghost sm" data-act="${j.state==="paused"?"resume":"pause"}" data-id="${esc(j.id)}">${j.state==="paused"?I.play+"Resume":I.pause+"Pause"}</button>${j.state==="paused"?"":`<button type="button" class="btn ghost sm" data-act="stop" data-id="${esc(j.id)}">${I.stop}Stop</button>`}`
-    :g==="you"?`<button type="button" class="btn ghost sm" data-act="reject" data-id="${esc(j.id)}">Reject</button>${cf?`<button type="button" class="btn act sm" data-act="approve" data-id="${esc(j.id)}" title="Build it on these criteria (kitchen approve ${esc(j.num)})">Approve</button>`:""}`
+    :g==="you"?`${j.sousAsk&&!["needs-info","needs-human","ready"].includes(j.stage)?"":`<button type="button" class="btn ghost sm" data-act="reject" data-id="${esc(j.id)}">Reject</button>`}${cf?`<button type="button" class="btn act sm" data-act="approve" data-id="${esc(j.id)}" title="Build it on these criteria (kitchen approve ${esc(j.num)})">Approve</button>`:""}`
     :g==="done"?`<button type="button" class="btn ghost sm" data-act="ask-cancel" data-id="${esc(j.id)}">Cancel</button>`:"";
   /* A done job takes no stray message: its report, its branch, and Ask for changes, which says it starts another round. */
   if(j.state==="done"&&!asking.has(j.id))return doneBar(j);
@@ -1868,6 +1868,7 @@ let MODELS=null,mAt=0;
 /* ADR 0046: Sous-chef in the footer: watching or not, its last note on this repo's jobs, and what it spent (no limit). */
 function sousLine(){const c=snap&&snap.sousChef;if(!c)return "";
   const spent=`$${c.today.toFixed(2)} today`;
+  if(c.running&&!c.responding)return `<span class="sc off" title="${esc(c.text)}"><span class="pulse"></span>Sous-chef is not responding: woken a while ago, no turn since · ${spent}</span><br>`;
   return c.running?`<span class="sc" title="${esc(c.text)}"><span class="pulse"></span>Sous-chef is watching${c.lastNote?` · last note ${short(since(c.lastNote))} ago`:""} · ${spent}</span><br>`
     :`<span class="sc off" title="${esc(c.text)}"><span class="pulse"></span>Sous-chef is not running: <span class="mono">kitchen sous-chef</span> starts it${c.total?` · ${spent}`:""}</span><br>`}
 function modelLine(){if(!snap||!snap.models||!snap.models.length)return "";
