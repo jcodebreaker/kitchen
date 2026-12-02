@@ -7,7 +7,8 @@ import path from "node:path";
 import { type Config, loadConfig, SCENARIO } from "../config.ts";
 import { writeAtomic } from "../engine/store.ts";
 import { isRunId } from "../verify/paths.ts";
-import { jobPaths, join, mask, parseHeaders, reachable, readState, runUrl } from "./app.ts";
+import { mask, parseHeaders } from "./capture.ts";
+import { jobPaths, join, reachable, readState, runUrl } from "./target.ts";
 
 /** What a scenario or whoami command gets: the app's URL and port, its compose project, the job, and who to be. */
 function envOf(repo: string, id: string, as?: string): Record<string, string> | null {

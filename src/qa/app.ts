@@ -7,143 +7,40 @@
 // - page: a real browser (the installed Chrome or Edge, else Playwright's Chromium: ADR 0034) opens a page, runs a
 //   small script if given, and saves a screenshot plus a text file (final URL, title, visible text, console errors).
 // - http: one request, saved as a plain transcript.
-// Every file lands in the job's QA folder for this round, where the verdict cites it. ADR 0031 §2: each page and http
-// capture gets a `<file>.meta.json` stamp (job, round, commit, URL, app instance; a page its browser) that readQa checks.
-import { spawn } from "node:child_process";
+// Every file lands in the job's QA folder for this round, where the verdict cites it. The app's process is in
+// start.ts, page and http in capture.ts, what a `<job>` names in target.ts.
 import fs from "node:fs";
-import net from "node:net";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
 import { prepareOf, runShell } from "../checks/run-checks.ts";
-import { type AppConfig, type Config, loadConfig } from "../config.ts";
-import { git } from "../engine/git.ts";
-import { type CaptureMeta, criteriaOf, metaFile, qaDir, regressDir } from "../engine/lanes.ts";
+import { type Config, loadConfig } from "../config.ts";
+import { criteriaOf } from "../engine/lanes.ts";
 import type { Job } from "../engine/machine.ts";
-import { findJob, jobDirOf, kitchenDir, listJobs, updateJob, worktreeOf, writeAtomic } from "../engine/store.ts";
+import { findJob, jobDirOf, kitchenDir, listJobs, updateJob, writeAtomic } from "../engine/store.ts";
 import { ownerAlive } from "../lock.ts";
-import { isRunId, runDir, runEvidence, runWorktree } from "../verify/paths.ts";
-import { type BrowserChoice, browserWords, failedLines, launchBrowser } from "./browser.ts";
+import { isRunId } from "../verify/paths.ts";
+import { alive, composeProject, healthy, type Started, type Step, startApp, stopApp } from "./start.ts";
+import { jobPaths, join, readState, runUrl, stateFile } from "./target.ts";
 
-type AppState = Partial<Started> & { url: string; at: string; legacy?: { id: string; dev: string; wt: string } };
-const stateFile = (repo: string, id: string) => path.join(isRunId(id) ? runDir(repo, id) : jobDirOf(repo, id), "app.json");
-export const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/;
-
-export function readState(repo: string, id: string): AppState | null {
-  try {
-    return JSON.parse(fs.readFileSync(stateFile(repo, id), "utf8")) as AppState;
-  } catch {
-    return null;
-  }
-}
-const alive = (pid: number) => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-};
-
-export function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const s = net.createServer();
-    s.once("error", reject);
-    s.listen(0, "127.0.0.1", () => {
-      const p = (s.address() as net.AddressInfo).port;
-      s.close(() => resolve(p));
-    });
-  });
-}
-
-export async function healthy(url: string): Promise<boolean> {
-  try {
-    const r = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(3000) });
-    return r.status < 400;
-  } catch {
-    return false;
-  }
-}
-
-/** Header names whose values are secrets: masked in every transcript and saved file (ADR 0033). */
-const SECRET = /^(authorization|proxy-authorization|cookie|set-cookie|x-api-key)$|token/i;
-/** Pure: headers with each secret value cut to its first 4 characters and an ellipsis. */
-export const mask = (h: Record<string, string>): Record<string, string> =>
-  Object.fromEntries(Object.entries(h).map(([k, v]) => [k, SECRET.test(k) ? `${v.slice(0, 4)}…` : v]));
-/** Pure: `--header 'Name: value'` flags as a map. */
-export function parseHeaders(hs: string[]): Record<string, string> {
-  const headers: Record<string, string> = {};
-  for (const h of hs) {
-    const i = h.indexOf(":");
-    if (i < 1) throw new Error(`--header takes 'Name: value', got ${h}`);
-    headers[h.slice(0, i).trim()] = h.slice(i + 1).trim();
-  }
-  return headers;
-}
-
-export const join = (base: string, p: string) => (/^https?:\/\//.test(p) ? p : `${base.replace(/\/$/, "")}/${p.replace(/^\//, "")}`);
-const LOOPBACK = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?(\/|$)/;
-
-/**
- * What `kitchen qa … <ref>` works on: a job (its worktree; its QA folder, or its regress folder while the job is in
- * regress) or a verify run (`sweep-…`, `maintain-…`: its checkout and evidence folder under .kitchen/verify/).
- */
-export function jobPaths(repo: string, ref: string): { id: string; wt: string; out: string } {
-  if (isRunId(ref)) {
-    if (!fs.existsSync(runDir(repo, ref))) throw new Error(`no verify run ${ref}`);
-    const out = runEvidence(repo, ref);
-    fs.mkdirSync(out, { recursive: true });
-    return { id: ref, wt: runWorktree(repo, ref), out };
-  }
-  const job = findJob(repo, ref);
-  const wt = job.worktree && fs.existsSync(job.worktree) ? job.worktree : worktreeOf(repo, job.id);
-  const dir = jobDirOf(repo, job.id);
-  const out = job.stage === "regress" ? regressDir(dir, job.round) : qaDir(dir, job.round);
-  fs.mkdirSync(out, { recursive: true });
-  return { id: job.id, wt: fs.existsSync(wt) ? wt : repo, out };
-}
-
-/**
- * ADR 0031 §2: stamp each capture `kitchen qa page|http` saved with where it came from: the job and round (or the
- * verify run), the lane, the checkout's commit and whether it was dirty, the URL, the app instance, when, and (ADR
- * 0034 §3) the browser a page was taken in, which the QA lane's `tested` names too. Never throws: a capture without a
- * stamp is still evidence.
- */
-export async function stampCaptures(
-  repo: string,
-  ref: string,
-  wt: string,
-  url: string,
-  files: string[],
-  browser?: { name: string; version: string },
-): Promise<void> {
-  try {
-    const sha = (await git(wt, ["rev-parse", "--verify", "-q", "HEAD"], { allowFail: true })).stdout.trim();
-    const dirty = !!(await git(wt, ["status", "--porcelain", "--untracked-files=no"], { allowFail: true })).stdout.trim();
-    const job = isRunId(ref) ? null : findJob(repo, ref);
-    const st = readState(repo, job?.id ?? ref);
-    const meta: CaptureMeta = {
-      ...(job ? { job: job.id, round: job.round, lane: job.stage } : { run: ref }),
-      sha,
-      dirty,
-      url,
-      app: st ? { ...(st.pid ? { pid: st.pid } : {}), at: st.at } : null,
-      ...(browser ? { browser } : {}),
-      at: new Date().toISOString(),
-    };
-    for (const f of files) if (fs.existsSync(f)) writeAtomic(metaFile(f), `${JSON.stringify(meta, null, 2)}\n`);
-    const words = browser && browserWords(browser);
-    if (job?.stage === "qa" && words && job.tested?.browser !== words)
-      await updateJob(repo, job.id, (j) => {
-        if (j.stage === "qa" && j.tested) j.tested.browser = words;
-        return j;
-      });
-  } catch {}
-}
+export { http, mask, NAME, page, parseHeaders, stampCaptures } from "./capture.ts";
+export {
+  appEnv,
+  COMPOSE,
+  composeProject,
+  fixedPort,
+  fixedPortBusy,
+  freePort,
+  healthy,
+  portInUse,
+  portWords,
+  type Started,
+  type Step,
+  startApp,
+  stopApp,
+  stopCommand,
+} from "./start.ts";
+export { jobPaths, join, reachable, readState, runUrl } from "./target.ts";
 
 const legacyDev = (wt: string, repo: string) => [wt, repo].map((d) => path.join(d, ".kitchen", "toolkit", "bin", "dev")).find((f) => fs.existsSync(f));
-
-/** A setup step `kitchen qa up` is on (`of`: the health wait's limit in seconds), or null when it is over. */
-export type Step = { cmd: string; of?: number } | null;
 
 /**
  * ADR 0029 §4: the job records the setup step in `checking` (ADR 0025), so the dashboard shows it with the log's last
@@ -264,147 +161,6 @@ async function startUp(
   return 0;
 }
 
-/**
- * ADR 0021 §4: the compose project a job's app runs in (`kq<job number>`, `kq-<run>` for a verify run), or null when
- * `app.start` doesn't run `docker compose` / `docker-compose`. Containers, networks and volumes are then per job.
- */
-export const COMPOSE = /(?<![\w-])(docker[ \t]+compose|docker-compose)(?![\w-])/;
-export function composeProject(app: Pick<AppConfig, "start">, id: string): string | null {
-  if (!COMPOSE.test(app.start)) return null;
-  const num = /^(\d+)-/.exec(id)?.[1];
-  return (num ? `kq${num}` : `kq-${id}`).toLowerCase().replace(/[^a-z0-9_-]/g, "-");
-}
-
-/** Pure: the port kitchen.yaml fixes (app.port, when neither app.start nor app.url takes `{port}`), or null: a free one. */
-export function fixedPort(app: Pick<AppConfig, "port" | "start" | "url">): number | null {
-  if (app.start.includes("{port}") || (app.url ?? "").includes("{port}")) return null;
-  if (app.port) return app.port;
-  // ADR 0033: an app.url with its own port fixes it too (the app serves there, whatever $PORT says).
-  const m = /^https?:\/\/[^/]*:(\d+)(\/|$)/.exec(app.url ?? "");
-  return m ? Number(m[1]) : null;
-}
-
-/** ADR 0033: the words for a fixed port someone else answers on (QA's app.log, the merge gate, doctor). */
-export const portWords = (port: number) => `port ${port} is in use (another job's app or yours)`;
-
-/** ADR 0033: the fixed port kitchen.yaml names, when something answers on it now; else null. */
-export async function fixedPortBusy(app: AppConfig): Promise<number | null> {
-  const p = fixedPort(app);
-  if (!p) return null;
-  const url = (app.url ?? "http://127.0.0.1:{port}").replaceAll("{port}", String(p));
-  return (await portInUse(p, join(url, app.health))) ? p : null;
-}
-
-/** A TCP connect to host:port succeeds. */
-const answers = (host: string, port: number) =>
-  new Promise<boolean>((resolve) => {
-    const s = net.connect({ host, port });
-    const done = (ok: boolean) => {
-      s.destroy();
-      resolve(ok);
-    };
-    s.setTimeout(1000, () => done(false));
-    s.once("connect", () => done(true));
-    s.once("error", () => done(false));
-  });
-
-/**
- * ADR 0033: something already answers on a fixed port: the health URL, or a TCP connect on 127.0.0.1 or ::1 (a
- * server on `::` or 0.0.0.0, the default `listen(port)`, answers one of them). Kitchen then starts nothing there.
- */
-export async function portInUse(port: number, healthUrl: string): Promise<boolean> {
-  return (await healthy(healthUrl)) || (await answers("127.0.0.1", port)) || (await answers("::1", port));
-}
-
-/** Pure: what the app's commands (start, reset, stop) get on top of Kitchen's environment. */
-export function appEnv(o: { port: number; project: string | null }): Record<string, string> {
-  return { PORT: String(o.port), ...(o.project ? { COMPOSE_PROJECT_NAME: o.project } : {}) };
-}
-
-/** Pure: what runs after the app's process ends: `app.stop`, else a compose app's `docker compose -p <project> down -v`. */
-export function stopCommand(app: Pick<AppConfig, "stop">, project: string | null): string | null {
-  return app.stop ?? (project ? `docker compose -p ${project} down -v` : null);
-}
-
-/** A started app: what stopping it needs. `stop` and `env` are filled at start, so a later config edit can't strand it. */
-export type Started = { pid?: number; port: number; url: string; at: string; project?: string; wt: string; stop?: string; env?: Record<string, string> };
-
-/**
- * Start the app from `wt` as kitchen.yaml `app:` says: `app.reset`, then `app.start` on a free port (in $PORT and
- * `{port}`), then wait for the health check. `onSpawn` gets the state as soon as there is a process to stop; `onStep`
- * each step as it begins (ADR 0029 §4).
- * Shared by `kitchen qa up` and the merge gate's `needs_app` checks.
- */
-export async function startApp(
-  cfg: Config,
-  o: { wt: string; log: string; project: string | null; port?: number; onSpawn?: (s: Started) => void; onStep?: (s: Step) => Promise<void> },
-): Promise<{ ok: true; app: Started } | { ok: false; why: string; app?: Started; step: "port" | "reset" | "start" | "health" }> {
-  const fixed = fixedPort(cfg.app);
-  const port = o.port ?? fixed ?? (await freePort());
-  const extra = appEnv({ port, project: o.project });
-  const env = { ...process.env, ...extra };
-  const fill = (s: string) => s.replaceAll("{port}", String(port));
-  // ADR 0033: a fixed port something already answers on is someone else's app (the person's own dev server): never
-  // reset, start or stop anything there.
-  if (port === fixed && (await portInUse(port, join(fill(cfg.app.url ?? "http://127.0.0.1:{port}"), cfg.app.health)))) {
-    const why = portWords(port);
-    fs.mkdirSync(path.dirname(o.log), { recursive: true });
-    fs.appendFileSync(o.log, `kitchen: ${why}: nothing was reset, started or stopped\n`);
-    return { ok: false, why, step: "port" };
-  }
-  const stop = stopCommand(cfg.app, o.project);
-  if (cfg.app.reset) {
-    await o.onStep?.({ cmd: "Resetting data" });
-    const r = await runShell(fill(cfg.app.reset), { cwd: o.wt, timeoutSec: 300, log: o.log, env });
-    if (!r.ok) return { ok: false, why: `app.reset failed (exit ${r.exit ?? "timeout"})`, step: "reset" };
-  }
-  await o.onStep?.({ cmd: "Starting the app" });
-  const fd = fs.openSync(o.log, "a");
-  const child = spawn("/bin/sh", ["-c", fill(cfg.app.start)], { cwd: o.wt, env, detached: true, stdio: ["ignore", fd, fd] });
-  child.unref();
-  fs.closeSync(fd);
-  let exit: number | null | undefined;
-  child.on("exit", (code) => {
-    exit = code;
-  });
-  const url = fill(cfg.app.url ?? "http://127.0.0.1:{port}");
-  const st: Started = {
-    pid: child.pid,
-    port,
-    url,
-    at: new Date().toISOString(),
-    wt: o.wt,
-    ...(o.project ? { project: o.project } : {}),
-    ...(stop ? { stop: fill(stop), env: extra } : {}),
-  };
-  o.onSpawn?.(st);
-  await o.onStep?.({ cmd: `Waiting for ${cfg.app.health}`, of: cfg.app.ready_timeout_sec });
-  const end = Date.now() + cfg.app.ready_timeout_sec * 1000;
-  while (Date.now() < end) {
-    if (await healthy(join(url, cfg.app.health))) return { ok: true, app: st };
-    // A start command that exits 0 (`docker compose up -d`) leaves the app running: keep waiting for the health check.
-    if (exit !== undefined && exit !== 0)
-      return { ok: false, why: `app.start exited (exit ${exit ?? "signal"}) before ${cfg.app.health} answered`, app: st, step: "start" };
-    await new Promise((r) => setTimeout(r, 300));
-  }
-  return { ok: false, why: `not healthy at ${join(url, cfg.app.health)} within ${cfg.app.ready_timeout_sec}s`, app: st, step: "health" };
-}
-
-/** Stop what `startApp` started: its process group, then `app.stop` (or the compose project's down). False: that stop command failed. */
-export async function stopApp(s: Partial<Pick<Started, "pid" | "stop" | "env" | "wt">>, log?: string): Promise<boolean> {
-  if (s.pid) {
-    try {
-      process.kill(-s.pid, "SIGTERM");
-    } catch {}
-    for (let i = 0; i < 30 && alive(s.pid); i++) await new Promise((r) => setTimeout(r, 100));
-    try {
-      process.kill(-s.pid, "SIGKILL");
-    } catch {}
-  }
-  if (!s.stop) return true;
-  return (await runShell(s.stop, { cwd: s.wt && fs.existsSync(s.wt) ? s.wt : process.cwd(), timeoutSec: 300, log, env: s.env })).ok;
-}
-
 export async function appDown(repo: string, ref: string, out: (l: string) => void = () => {}): Promise<number> {
   const id = isRunId(ref) ? ref : findJob(repo, ref).id;
   const s = readState(repo, id);
@@ -476,174 +232,10 @@ export async function appReset(repo: string, ref: string, out: (l: string) => vo
   return code;
 }
 
-/**
- * ADR 0021 §3: a sweep run with `--url` drives that deployed environment: its URL (from the run's run.json, never a
- * job) is the base, and the only non-loopback origin `page` and `http` accept. Null for anything else.
- */
-export function runUrl(repo: string, id: string): string | null {
-  if (!isRunId(id)) return null;
-  try {
-    const u = (JSON.parse(fs.readFileSync(path.join(runDir(repo, id), "run.json"), "utf8")) as { url?: unknown }).url;
-    return typeof u === "string" && /^https?:\/\//.test(u) ? u : null;
-  } catch {
-    return null;
-  }
-}
-
-function baseUrl(repo: string, id: string): string | null {
-  return runUrl(repo, id) ?? readState(repo, id)?.url ?? null;
-}
-
-/** Pure: `url` is this machine, or on the origin of the deployed URL a `--url` sweep drives. */
-export function reachable(url: string, remote: string | null): boolean {
-  if (LOOPBACK.test(url)) return true;
-  if (!remote) return false;
-  try {
-    return new URL(url).origin === new URL(remote).origin;
-  } catch {
-    return false;
-  }
-}
-
 /** ADR 0029 §4: QA here needs the browser: there is an app to drive, or an open job has a page criterion. */
 export function browserNeeded(repo: string, cfg: Config): boolean {
   if (cfg.app.start) return true;
   return listJobs(repo).some(
     (j) => !j.archived && j.stage !== "done" && j.stage !== "rejected" && criteriaOf(jobDirOf(repo, j.id)).some((c) => c.check === "page"),
   );
-}
-
-type Page = {
-  goto(u: string, o: object): Promise<unknown>;
-  on(e: string, f: (x: unknown) => void): void;
-  screenshot(o: object): Promise<unknown>;
-  url(): string;
-  title(): Promise<string>;
-  innerText(s: string): Promise<string>;
-  setDefaultTimeout(n: number): void;
-};
-type Browser = { newContext(o: object): Promise<{ newPage(): Promise<Page> }>; close(): Promise<void>; version(): string };
-
-/** `launch`: a seam for tests (how a browser QA found is started). */
-export async function page(
-  repo: string,
-  ref: string,
-  target: string,
-  o: { name: string; script?: string; launch?: (b: BrowserChoice) => Promise<Browser> },
-  out: (l: string) => void,
-): Promise<number> {
-  if (!NAME.test(o.name)) throw new Error("--name: letters, digits, . _ - (a file name without a folder)");
-  const { id: jid, wt, out: dir } = jobPaths(repo, ref);
-  const base = baseUrl(repo, jid);
-  if (!base && !/^https?:/.test(target)) {
-    out(`page: the app is not up: kitchen qa up ${jid} first`);
-    return 1;
-  }
-  const url = join(base ?? "", target);
-  if (!reachable(url, runUrl(repo, jid))) throw new Error(`page: ${url} is not this machine (127.0.0.1 or localhost only)`);
-  // ADR 0034: the installed browser (or the pinned one), the next in order when one doesn't start; nothing downloaded.
-  const got = await launchBrowser<Browser>(loadConfig(repo), { launch: o.launch });
-  if ("refusal" in got) {
-    out(`page: ${got.refusal}`);
-    return 1;
-  }
-  const { browser, choice } = got;
-  if (got.failed.length) {
-    for (const l of failedLines(got.failed)) out(`page: ${l.trim() === l ? l : l.slice(2)}`);
-    out(`page: used ${choice.name} (${choice.executable}) instead`);
-  }
-  const used = { name: choice.name, version: browser.version() };
-  const errors: string[] = [];
-  let ok = true;
-  let why = "";
-  try {
-    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "en-US", timezoneId: "UTC" });
-    const p = await ctx.newPage();
-    p.setDefaultTimeout(15_000);
-    p.on("pageerror", (e) => errors.push(String(e)));
-    p.on("console", (m) => {
-      const msg = m as { type(): string; text(): string };
-      if (msg.type() === "error") errors.push(msg.text());
-    });
-    const res = (await p.goto(url, { waitUntil: "load" })) as { status(): number } | null;
-    if (o.script) {
-      const mod = (await import(pathToFileURL(path.resolve(o.script)).href)) as { default?: (page: Page, ctx: object) => Promise<unknown> };
-      if (typeof mod.default !== "function") throw new Error(`${o.script} must export a default async function (page, ctx)`);
-      await mod.default(p, { url: base ?? url, job: jid, dir });
-    }
-    await p.screenshot({ path: path.join(dir, `${o.name}.png`), fullPage: true });
-    const text = (await p.innerText("body").catch(() => "")).slice(0, 6000);
-    writeAtomic(
-      path.join(dir, `${o.name}.txt`),
-      [
-        `opened: ${url}`,
-        `status: ${res?.status() ?? "?"}`,
-        `final url: ${p.url()}`,
-        `title: ${await p.title()}`,
-        `browser: ${used.name} ${used.version}, 1280x800`,
-        `console errors: ${errors.length ? `\n${errors.map((e) => `  ${e}`).join("\n")}` : "none"}`,
-        "",
-        "visible text:",
-        text,
-        "",
-      ].join("\n"),
-    );
-  } catch (e) {
-    ok = false;
-    why = (e as Error).message.split("\n")[0];
-    writeAtomic(path.join(dir, `${o.name}.txt`), `opened: ${url}\nerror: ${(e as Error).message}\nconsole errors: ${errors.join("\n") || "none"}\n`);
-  } finally {
-    await browser.close();
-  }
-  await stampCaptures(repo, jid, wt, url, [path.join(dir, `${o.name}.png`), path.join(dir, `${o.name}.txt`)], used);
-  out(
-    ok
-      ? `page: ${o.name}.png and ${o.name}.txt in ${path.relative(repo, dir)}${errors.length ? ` (${errors.length} console errors)` : ""}`
-      : `page: failed: ${why} (${o.name}.txt)`,
-  );
-  return ok ? 0 : 1;
-}
-
-export async function http(
-  repo: string,
-  ref: string,
-  method: string,
-  target: string,
-  o: { name: string; headers: string[]; data?: string },
-  out: (l: string) => void,
-): Promise<number> {
-  if (!NAME.test(o.name)) throw new Error("--name: letters, digits, . _ - (a file name without a folder)");
-  const { id: jid, wt, out: dir } = jobPaths(repo, ref);
-  const base = baseUrl(repo, jid);
-  if (!base && !/^https?:/.test(target)) {
-    out(`http: the app is not up: kitchen qa up ${jid} first`);
-    return 1;
-  }
-  const url = join(base ?? "", target);
-  if (!reachable(url, runUrl(repo, jid))) throw new Error(`http: ${url} is not this machine (127.0.0.1 or localhost only)`);
-  const headers = parseHeaders(o.headers);
-  if (o.data !== undefined && !Object.keys(headers).some((k) => k.toLowerCase() === "content-type")) headers["content-type"] = "application/json";
-  const req = [`${method.toUpperCase()} ${url}`, ...Object.entries(mask(headers)).map(([k, v]) => `${k}: ${v}`), "", o.data ?? ""].join("\n");
-  let resText: string;
-  let status = 0;
-  try {
-    const r = await fetch(url, { method: method.toUpperCase(), headers, body: o.data, redirect: "manual", signal: AbortSignal.timeout(30_000) });
-    status = r.status;
-    const body = await r.text();
-    resText = [
-      `HTTP ${r.status} ${r.statusText}`,
-      // Response headers as sent (the local app's session: QA needs Set-Cookie and CSRF tokens to go on), every
-      // Set-Cookie kept.
-      ...[...r.headers].filter(([k]) => k !== "set-cookie").map(([k, v]) => `${k}: ${v}`),
-      ...r.headers.getSetCookie().map((v) => `set-cookie: ${v}`),
-      "",
-      body.length > 20000 ? `${body.slice(0, 20000)}\n…` : body,
-    ].join("\n");
-  } catch (e) {
-    resText = `request failed: ${(e as Error).message}`;
-  }
-  writeAtomic(path.join(dir, `${o.name}.http.txt`), `# request\n${req}\n\n# response\n${resText}\n`);
-  await stampCaptures(repo, jid, wt, url, [path.join(dir, `${o.name}.http.txt`)]);
-  out(`http: ${method.toUpperCase()} ${target} → ${status || "no response"} (${o.name}.http.txt)`);
-  return status ? 0 : 1;
 }
