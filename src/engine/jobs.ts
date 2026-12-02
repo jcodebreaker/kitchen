@@ -1071,7 +1071,8 @@ export async function start(
   // ADR 0045 §4: build, QA and review read every steer the person sent the job (live or not) as instructions to
   // respect within the ticket; the unread rest (answers, follow-ups) stays operator notes.
   const said = lane === "build" || lane === "qa" || lane === "review";
-  const notesOf = (d: string, un: typeof unread) => (said ? `${operatorNotes(un.filter((m) => m.kind !== "steer"))}${personSaid(readMessages(d))}` : operatorNotes(un));
+  const notesOf = (d: string, un: typeof unread) =>
+    said ? `${operatorNotes(un.filter((m) => m.kind !== "steer"))}${personSaid(readMessages(d))}` : operatorNotes(un);
   // ADR 0047: what the person said on the job while its streams build reaches each stream (the job's lanes read it too).
   const parentDir = job.stream ? jobDirOf(repo, job.stream.parent) : null;
   const notes = `${notesOf(dir, unread)}${parentDir ? notesOf(parentDir, unreadMessages(parentDir)) : ""}`;

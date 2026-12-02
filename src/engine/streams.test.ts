@@ -8,6 +8,8 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, test } from "vitest";
 import { loadConfig } from "../config.ts";
+import { snapshot } from "../dashboard/data.ts";
+import { detail } from "../dashboard/detail.ts";
 import { readLedger } from "../ledger/append.ts";
 import * as control from "./control.ts";
 import { finish, next, start } from "./jobs.ts";
@@ -147,6 +149,17 @@ test("a split job waits in Build until every stream is done; the join merges the
   assert.match(plan.held.find((h) => h.id === id)?.why ?? "", /its 2 work streams are building \(0 of 2 done\)/);
   assert.match(String(((await start(r, id, "build")) as { refused: string }).refused), /its work streams are building/);
   assert.equal(findJob(r, "1").id, id, "a number names the job, never a stream");
+  // The dashboard: one card, its streams nested under the Build step.
+  const snap = await snapshot(r);
+  assert.deepEqual(
+    snap.jobs.map((c) => [c.id, c.streams?.map((x) => `s${x.n} ${x.name} ${x.st} ${x.files.join(",")}`)]),
+    [[id, ["s1 alpha wait a.txt", "s2 beta wait b.txt"]]],
+  );
+  const d = await detail(r, id);
+  assert.deepEqual(
+    d.tl.find((s) => s.stage === "build")?.streams?.map((x) => x.id),
+    [s1, s2],
+  );
   const job = findJob(r, id);
   // Every stream from the same base, on its own branch and worktree, with its part and the contract in its brief.
   const b1 = await buildStream(r, s1, { "a.txt": "A\n" });
