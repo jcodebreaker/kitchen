@@ -60,10 +60,6 @@ export async function start(
     await moveJob(repo, job.id, "needs-human", { reason: sk.blocker, who: "orchestrator" });
     return { refused: `${job.id} → needs-human: ${sk.blocker}` };
   }
-  let wt = repo;
-  let base = job.base;
-  let caught: CatchUp | null = null;
-  let checkRun: string | undefined;
   // ADR 0028 §2: a check is never built.
   if (lane === "build" && isCheck(job)) return { refused: `${job.id} is a check: it never builds (its QA drives ${targetOf(cfg, job)}'s tip)` };
   // ADR 0047: a job intake split, started before a wave split it (`kitchen job start` by hand): split it now.
@@ -72,31 +68,9 @@ export async function start(
     job = findJob(repo, job.id);
     if (said && job.streams) return { parked: said };
   }
-  if (lane === "qa" && isCheck(job)) ({ wt, base, run: checkRun } = await checkCheckout(repo, cfg, job));
-  else if (lane === "build") {
-    ({ wt, base } = await ensureWorktree(repo, cfg, job));
-    // A later round (QA or review sent it back, or the merge conflicted): rebuild on the target as it is now. ADR
-    // 0047: never a work stream (every one starts from the same base) or a join lane (its merges come first).
-    if (job.base && !job.stream && job.streams?.phase !== "join") {
-      caught = await catchUpWithTarget(repo, cfg, wt, job);
-      if (caught && caught.merged !== "already" && caught.merged !== "skipped") base = caught.tip;
-    }
-  } else if (lane === "regress") {
-    const d = job.drive;
-    if (!d) return { refused: `${job.id} has no trial merge to drive (review passes it first)` };
-    wt = d.wt;
-    if (!fs.existsSync(path.join(wt, ".git"))) {
-      await dropTrial(repo, wt);
-      await git(repo, ["worktree", "add", "-q", "--detach", wt, d.sha]);
-    }
-  } else if (lane === "intake") ({ wt, base } = await intakeCheckout(repo, cfg, job));
-  else {
-    wt = worktreeOf(repo, job.id);
-    if (!fs.existsSync(path.join(wt, ".git"))) {
-      if (!(await branchExists(repo, job.branch))) return { refused: `${job.id} has no branch ${job.branch} to ${lane}` };
-      await git(repo, ["worktree", "add", "-q", wt, job.branch]);
-    }
-  }
+  const co = await laneCheckout(repo, cfg, job, lane);
+  if ("refused" in co) return co;
+  const { wt, base, caught, checkRun } = co;
   // ADR 0027: a map kept on this machine is copied into the checkout the lane works in.
   await seedCheckout(repo, cfg, wt);
   const head = lane === "review" ? ((await revParse(repo, job.branch)) ?? undefined) : undefined;
@@ -217,6 +191,45 @@ export async function start(
     "When you are done, reply with the one line your role asks for.",
   ].join(" ");
   return { id: job.id, lane, brief: briefFile, cwd, model, prompt, key };
+}
+
+/** The checkout a lane works in, made (or caught up with its target, for a later Build) as the lane needs it. */
+async function laneCheckout(
+  repo: string,
+  cfg: Config,
+  job: Job,
+  lane: Lane,
+): Promise<{ wt: string; base: string; caught: CatchUp | null; checkRun?: string } | { refused: string }> {
+  let wt = repo;
+  let base = job.base;
+  let caught: CatchUp | null = null;
+  let checkRun: string | undefined;
+  if (lane === "qa" && isCheck(job)) ({ wt, base, run: checkRun } = await checkCheckout(repo, cfg, job));
+  else if (lane === "build") {
+    ({ wt, base } = await ensureWorktree(repo, cfg, job));
+    // A later round (QA or review sent it back, or the merge conflicted): rebuild on the target as it is now. ADR
+    // 0047: never a work stream (every one starts from the same base) or a join lane (its merges come first).
+    if (job.base && !job.stream && job.streams?.phase !== "join") {
+      caught = await catchUpWithTarget(repo, cfg, wt, job);
+      if (caught && caught.merged !== "already" && caught.merged !== "skipped") base = caught.tip;
+    }
+  } else if (lane === "regress") {
+    const d = job.drive;
+    if (!d) return { refused: `${job.id} has no trial merge to drive (review passes it first)` };
+    wt = d.wt;
+    if (!fs.existsSync(path.join(wt, ".git"))) {
+      await dropTrial(repo, wt);
+      await git(repo, ["worktree", "add", "-q", "--detach", wt, d.sha]);
+    }
+  } else if (lane === "intake") ({ wt, base } = await intakeCheckout(repo, cfg, job));
+  else {
+    wt = worktreeOf(repo, job.id);
+    if (!fs.existsSync(path.join(wt, ".git"))) {
+      if (!(await branchExists(repo, job.branch))) return { refused: `${job.id} has no branch ${job.branch} to ${lane}` };
+      await git(repo, ["worktree", "add", "-q", wt, job.branch]);
+    }
+  }
+  return { wt, base, caught, checkRun };
 }
 
 /**
