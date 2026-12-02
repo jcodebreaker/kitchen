@@ -18,6 +18,37 @@ export type Out = (l: string) => void;
 type RunInfo = { pid: number; start: string | null; at: string; log: string; command: string[]; tool?: string };
 
 export const runFile = (repo: string) => path.join(kitchenDir(repo), "run.json");
+/**
+ * ADR 0046: the person stopped the run (`kitchen run --stop`, Ctrl-C), and the lanes that were open then. Sous-chef
+ * neither reports those lanes as crashed nor the queue as stopped, and never starts a run while it is there; the next
+ * run the person starts removes it.
+ */
+export const stoppedFile = (repo: string) => path.join(kitchenDir(repo), "run-stopped.json");
+export type Stopped = { at: string; lanes: string[] };
+export function readStopped(repo: string): Stopped | null {
+  try {
+    return JSON.parse(fs.readFileSync(stoppedFile(repo), "utf8")) as Stopped;
+  } catch {
+    return null;
+  }
+}
+export function markStopped(repo: string): void {
+  try {
+    const lanes = listJobs(repo).flatMap((j) => (j.running ? [j.running.key] : []));
+    writeAtomic(stoppedFile(repo), JSON.stringify({ at: new Date().toISOString(), lanes } satisfies Stopped));
+  } catch {}
+}
+
+/** ADR 0046: what a run started from Sous-chef's session must not inherit: its marker and its `kitchen` shim. */
+export function withoutSousChef(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const e = { ...env };
+  for (const k of ["KITCHEN_SOUS_CHEF", "KITCHEN_SOUS_CHEF_WRITABLE", "KITCHEN_SOUS_CHEF_REPOS", "KITCHEN_SOUS_CHEF_SAID"]) delete e[k];
+  if (e.PATH)
+    e.PATH = e.PATH.split(path.delimiter)
+      .filter((d) => !/[\\/]sous-chef[\\/]bin$/.test(d))
+      .join(path.delimiter);
+  return e;
+}
 export const runLog = (repo: string) => path.join(kitchenDir(repo), "run.log");
 /** ADR 0030 §5: held by the one `kitchen run` scheduler of a repo, for its life. */
 export const runLock = (repo: string) => path.join(kitchenDir(repo), "run.lock");
@@ -71,7 +102,7 @@ export function liveRun(repo: string): RunInfo | null {
 }
 
 export function scrubbedEnv(parent: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  const env = { ...parent };
+  const env = withoutSousChef(parent);
   for (const k of SCRUBBED) delete env[k];
   // A session Kitchen started: a `kitchen run` inside it refuses, and a verb inside it wakes no other run.
   return { ...env, KITCHEN_ORCHESTRATOR: "1" };
@@ -122,6 +153,8 @@ export async function run(
   if ("heldBy" in lock) return already(lock.heldBy.pid || undefined);
   const info: RunInfo = { pid: process.pid, start: processStart(process.pid), at: new Date().toISOString(), log: runLog(repo), command: process.argv };
   writeAtomic(runFile(repo), JSON.stringify(info));
+  // ADR 0046: a run works the queue again: the person's stop is over.
+  fs.rmSync(stoppedFile(repo), { force: true });
   try {
     return await work(repo, cfg, sched, o, out);
   } finally {
@@ -182,7 +215,7 @@ async function work(
         repo,
         ...(o.maxUsd ? ["--max-usd", String(o.maxUsd)] : []),
       ],
-      { cwd: repo, detached: true, stdio: ["ignore", fd, fd], env: process.env },
+      { cwd: repo, detached: true, stdio: ["ignore", fd, fd], env: withoutSousChef(process.env) },
     );
     const from = fs.fstatSync(fd).size;
     let exited: number | null = null;
@@ -240,6 +273,8 @@ function groupOf(pid: number): number | null {
  */
 async function stopRun(repo: string, out: Out, waitMs = 10_000): Promise<number> {
   const live = liveRun(repo);
+  // ADR 0046: the person's stop, which Sous-chef leaves alone (not when Sous-chef's own session stops a run).
+  if (process.env.KITCHEN_SOUS_CHEF !== "1") markStopped(repo);
   const open = () => listJobs(repo).flatMap((j) => (j.running?.session && !j.running.session.ended && ownerAlive(j.running.session) ? [j] : []));
   const lanes = open().map((j) => `${j.id} ${j.running?.lane}`);
   if (live) {

@@ -10,7 +10,7 @@ import path from "node:path";
 import readline from "node:readline";
 import { claudeBin } from "../agents/find-bin.ts";
 import { claudeLaneEnv, readLaneSetup } from "../agents/provider.ts";
-import { LiveInput, runAgentSession } from "../agents/session.ts";
+import { finalLine, LiveInput, runAgentSession } from "../agents/session.ts";
 import { DEFAULT_MODELS } from "../config.ts";
 import { readRepos } from "../dashboard/repos.ts";
 import { markRead } from "../engine/messages.ts";
@@ -20,7 +20,7 @@ import { SCRUBBED } from "../run/orchestrator.ts";
 import { turnCost } from "../run/scheduler.ts";
 import { appendEvents, detect, type KitchenEvent, lastEvents, look, NOTHING_SEEN, openQuestions, type RepoLook, type Seen } from "./events.ts";
 import { remind } from "./notify.ts";
-import { bugsDir, readBeat, type Spend, sousChefDir, sousChefStatus, spent, writeBeat } from "./status.ts";
+import { bugsDir, logSaid, readBeat, type Spend, sousChefDir, sousChefStatus, spent, writeBeat } from "./status.ts";
 import { ANSI, PLAIN, render } from "./terminal.ts";
 
 type Out = (l: string) => void;
@@ -176,6 +176,13 @@ export async function sousChef(o: { model?: string; cli: string; tickMs?: number
   // Spend, kept across sessions and restarts (the dashboard footer shows it; no limit, the person's choice).
   let spend: Spend | undefined = readBeat()?.spend;
   let sessionId: string | undefined;
+  // Whether the session answers: its last turn, and since when something handed to it waits for a turn.
+  let lastTurn: string | undefined;
+  let waiting: string | undefined;
+  const hand = (item: { id: string; text: string; person?: true }) => {
+    queue.push(item);
+    waiting ??= new Date().toISOString();
+  };
   const beat = (count: number) =>
     writeBeat({
       pid: process.pid,
@@ -185,6 +192,8 @@ export async function sousChef(o: { model?: string; cli: string; tickMs?: number
       repos: count,
       spend: spend ?? spent(undefined, 0),
       ...(sessionId ? { session: sessionId } : {}),
+      ...(lastTurn ? { lastTurn } : {}),
+      ...(waiting ? { waiting } : {}),
     });
 
   const seenFile = path.join(dir, "seen.json");
@@ -206,11 +215,12 @@ export async function sousChef(o: { model?: string; cli: string; tickMs?: number
     const d = detect(seen, looks, new Date(), first);
     first = false;
     seen = d.seen;
-    writeAtomic(seenFile, JSON.stringify(seen));
+    // The events are kept before what was seen: a crash between the two says an event twice, never loses one.
     appendEvents(d.events);
+    writeAtomic(seenFile, JSON.stringify(seen));
     for (const e of d.events) {
       say([p.dim(`· ${e.kind} · ${e.text}`)]);
-      queue.push({ id: `e${++n}`, text: eventMessage(e) });
+      hand({ id: `e${++n}`, text: eventMessage(e) });
       // The person's answer to Sous-chef is handed over now: read, by Sous-chef.
       if (e.msg && e.job) await markRead(jobDirOf(e.repo, e.job), [e.msg], "sous-chef", "sous-chef").catch(() => {});
     }
@@ -235,7 +245,8 @@ export async function sousChef(o: { model?: string; cli: string; tickMs?: number
     rl.on("line", (l) => {
       const t = l.trim();
       if (!t) return;
-      queue.push({ id: `p${++n}`, text: typedMessage(t), person: true });
+      logSaid(t);
+      hand({ id: `p${++n}`, text: typedMessage(t), person: true });
       live?.deliver();
     });
     // Ctrl-C (and Ctrl-D in a terminal) stops Sous-chef: its session's group ends with it (runAgentSession).
@@ -254,6 +265,7 @@ export async function sousChef(o: { model?: string; cli: string; tickMs?: number
     queue = queue.filter((q) => q.person);
     const li = new LiveInput(primer(repos(), lastEvents(50), openQuestions(looks)), box, { keepOpen: true });
     live = li;
+    waiting ??= new Date().toISOString(); // its primer waits for its first turn
     let total = 0;
     let stderr = "";
     setImmediate(() => li.deliver());
@@ -270,6 +282,10 @@ export async function sousChef(o: { model?: string; cli: string; tickMs?: number
           const e = JSON.parse(l) as { type?: string; subtype?: string; session_id?: string };
           if (e.type === "system" && e.subtype === "init" && e.session_id) sessionId = e.session_id;
         } catch {}
+        if (finalLine(l)) {
+          lastTurn = new Date().toISOString();
+          waiting = undefined;
+        }
         const c = turnCost(l, total);
         if (c) {
           total = c.total;
@@ -300,5 +316,5 @@ export async function sousChef(o: { model?: string; cli: string; tickMs?: number
 export function status(out: Out): number {
   const s = sousChefStatus();
   out(s.text);
-  return s.running ? 0 : 3;
+  return s.running && s.responding ? 0 : 3;
 }

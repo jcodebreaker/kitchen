@@ -2,7 +2,7 @@
 // run) wakes Kitchen wherever it is called, the CLI or the dashboard: `kitchen run --detach` when no orchestrator
 // works the queue. Inside an orchestrator session (KITCHEN_ORCHESTRATOR) nothing starts: that session picks it up.
 import { orchestrator } from "../dashboard/data.ts";
-import { run } from "./orchestrator.ts";
+import { readStopped, run } from "./orchestrator.ts";
 
 type Out = (l: string) => void;
 export type Starter = (repo: string, out: Out) => Promise<number> | number;
@@ -19,6 +19,9 @@ export async function wake(repo: string, lines: string[], o: { noRun?: boolean; 
   };
   if (o.noRun) return say("Kitchen not started (--no-run): kitchen run works the queue");
   if (process.env.KITCHEN_ORCHESTRATOR || orchestrator(repo).running) return say("Kitchen is already working the queue");
+  // ADR 0046: Sous-chef never starts a run the person stopped; the person's own verbs do (and that ends the stop).
+  if (process.env.KITCHEN_SOUS_CHEF === "1" && readStopped(repo))
+    return say("Kitchen not started: the person stopped the run (kitchen run, by the person, starts it again)");
   const more: string[] = [];
   const code = await (o.start ?? ((r, out) => run(r, { detach: true, cli: o.cli }, out)))(repo, (l) => more.push(l));
   if (more.some((l) => l.startsWith("orchestrator: already running"))) return say("Kitchen is already working the queue");

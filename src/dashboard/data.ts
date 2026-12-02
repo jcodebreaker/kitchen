@@ -16,8 +16,8 @@ import { type Plan, planWave } from "../engine/plan.ts";
 import { JOB_ID, jobDirOf, scanJobs } from "../engine/store.ts";
 import { type Kept, listKept } from "../inbox/schedule.ts";
 import { type LedgerLine, readLedger } from "../ledger/append.ts";
-import { ownerAlive } from "../lock.ts";
 import { liveRun } from "../run/orchestrator.ts";
+import { finishing } from "../sous-chef/events.ts";
 import { askOf } from "../sous-chef/notify.ts";
 import { sousChefStatus } from "../sous-chef/status.ts";
 import { activityOf, type Ev } from "./activity.ts";
@@ -386,7 +386,7 @@ export type Snapshot = {
   models: { role: string; lane: string; model: string }[];
   runner: { running: boolean; text: string };
   /** ADR 0046: whether Sous-chef watches, its last note on this repo's jobs, and its spend (all repos: it is one). */
-  sousChef: { running: boolean; text: string; lastNote: string | null; today: number; total: number };
+  sousChef: { running: boolean; responding: boolean; text: string; lastNote: string | null; today: number; total: number };
   phases: { k: Phase; nm: string }[];
   lanes: { k: Lane; nm: string; who: string }[];
   jobs: JobCard[];
@@ -395,11 +395,8 @@ export type Snapshot = {
   corrupt: string[];
 };
 
-/** ADR 0030 §3: the lane's session (one `kitchen run` started) is over, and the lane not finished yet. */
-export const finishing = (j: Pick<Job, "running">, alive: (o: { pid: number; start: string | null }) => boolean = ownerAlive): boolean => {
-  const s = j.running?.session;
-  return !!s && !s.pending && (!!s.ended || !alive(s));
-};
+/** ADR 0030 §3: the lane's session is over and the lane not finished yet: one function with Sous-chef's lane health. */
+export { finishing };
 
 /** The orchestrator: `kitchen run`'s session (ADR 0046 §10: in-session orchestrators are retired). */
 export function orchestrator(repo: string, now = Date.now()): { running: boolean; text: string } {
@@ -575,7 +572,7 @@ export async function snapshot(repo: string, now = Date.now()): Promise<Snapshot
     runner: orch,
     sousChef: (() => {
       const sc = sousChefStatus(now);
-      return { running: sc.running, text: sc.text, lastNote, today: sc.spend?.today ?? 0, total: sc.spend?.total ?? 0 };
+      return { running: sc.running, responding: sc.responding, text: sc.text, lastNote, today: sc.spend?.today ?? 0, total: sc.spend?.total ?? 0 };
     })(),
     phases: PHASES.map((p) => ({ k: p.k, nm: p.nm })),
     lanes: LANES.map((l) => ({ k: l.k, nm: l.nm, who: who[l.k] })),

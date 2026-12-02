@@ -17,7 +17,7 @@ import { findJob, jobDirOf, listJobs, roundDir, updateJob } from "../engine/stor
 import { appendLedger } from "../ledger/append.ts";
 import { processStart, unconfirmed } from "../lock.ts";
 import { appDown } from "../qa/app.ts";
-import { type Out, scrubbedEnv, sessionCost } from "./orchestrator.ts";
+import { markStopped, type Out, scrubbedEnv, sessionCost } from "./orchestrator.ts";
 
 /**
  * A lane's tools, the only ones its session has (ADR 0039, `--tools`): no Agent or Task (one agent per lane; it never
@@ -519,7 +519,9 @@ export async function schedule(repo: string, o: { maxUsd?: number; graceMs?: num
   if (codex && max !== undefined)
     out(`kitchen run: Codex reports tokens, not dollars: no budget cap applies ($${max} ignored; the ledger keeps each lane's tokens)`);
   const st: State = { stopping: false, failed: false, spent: 0, reserved: 0, maxUsd: codex ? undefined : max, budgetOut: false, crashes: 0 };
-  const stop = () => {
+  const stop = (sig?: NodeJS.Signals) => {
+    // ADR 0046: Ctrl-C is the person stopping the run: Sous-chef leaves it stopped (kitchen run --stop marks it too).
+    if (sig === "SIGINT" && !st.stopping) markStopped(repo);
     if (!st.stopping) out("kitchen run: stopping every lane (their jobs keep their state)");
     st.stopping = true;
   };
