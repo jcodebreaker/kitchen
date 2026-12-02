@@ -83,6 +83,9 @@ export async function moveJob(
   });
   // ADR 0029 §5: every way out of a lane stops the job's app (done, rejected, needs-human, paused or stopped).
   if (LEFT_LANES.includes(to)) await (await import("../qa/app.ts")).appDown(repo, id).catch(() => {});
+  // ADR 0047: a job a stopped work stream sent to a person is back in Build: that stream builds again.
+  if ((from as Stage) === "needs-human" && to === "build" && j.streams?.phase === "build")
+    for (const k of streamsOf(repo, id).filter((x) => x.stage === "needs-human")) await moveJob(repo, k.id, "build", { who: o.who });
   return j;
 }
 const LEFT_LANES: readonly Stage[] = ["done", "rejected", "needs-human", "paused"];

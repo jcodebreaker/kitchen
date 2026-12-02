@@ -346,9 +346,9 @@ async function split(repo: string, cfg: Config, job: Job): Promise<string | null
 }
 
 /**
- * ADR 0047, between waves: a job split before its first Build; a stream that stopped builds again once the person
- * answered its job (the job is back in Build); a join that didn't happen yet (a run stopped between the last stream
- * and it). The lines to say.
+ * ADR 0047, between waves: a job split before its first Build; a job whose stream stopped outside a lane's finish (its
+ * start found a blocker) goes to a person; a join that didn't happen yet (a run stopped between the last stream and
+ * it). The lines to say. (A stopped stream builds again when the person answers its job: control.ts moveJob.)
  */
 async function settleStreams(repo: string, cfg: Config): Promise<string[]> {
   const said: string[] = [];
@@ -358,13 +358,7 @@ async function settleStreams(repo: string, cfg: Config): Promise<string[]> {
       if (splittable(repo, cfg, j, jobs)) {
         const l = await split(repo, cfg, j);
         if (l) said.push(l);
-      } else if (streamsBuilding(j) && !j.running) {
-        for (const k of jobs.filter((x) => x.stream?.parent === j.id && x.stage === "needs-human")) {
-          await moveJob(repo, k.id, "build", { who: "orchestrator" });
-          said.push(`${k.id}  builds again: its job ${j.id} is back in Build`);
-        }
-        said.push(...(await afterStreams(repo, cfg, j.id)));
-      }
+      } else if (streamsBuilding(j) && !j.running) said.push(...(await afterStreams(repo, cfg, j.id)));
     } catch (e) {
       said.push(`${j.id}  work streams: ${(e as Error).message.split("\n")[0]}`);
     }
@@ -1183,7 +1177,7 @@ async function refuseLane(repo: string, job: Job, why: string): Promise<Finished
   if (tries >= MAX_TRIES || joins >= JOIN_LIMIT) {
     const what = joins >= JOIN_LIMIT ? `the join lane failed ${joins} times` : `the ${lane} lane failed ${tries} times`;
     await moveJob(repo, job.id, "needs-human", { reason: `${what}: ${why}`, who: "orchestrator" });
-    writeReport(repo, findJob(repo, job.id));
+    if (!job.stream) writeReport(repo, findJob(repo, job.id));
     return { id: job.id, from: lane, to: "needs-human", line: `${job.id}  ${lane} refused ${tries} times → needs-human: ${why}` };
   }
   await updateJob(repo, job.id, (j) => ({ ...j, running: null, tries }));

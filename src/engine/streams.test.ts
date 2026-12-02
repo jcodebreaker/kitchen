@@ -241,7 +241,7 @@ test("a stream refused three times sends its job to a person; once answered, the
   assert.ok(!(await next(r)).start.some((x) => x.id.startsWith(id)));
   assert.equal(await control.feedback(r, id, "a.txt may be empty", quiet), 0);
   const p = await next(r);
-  assert.match(p.merges.join("\n"), new RegExp(`${s1}  builds again`));
+  assert.equal(findJob(r, s1).stage, "build", "the stopped stream builds again");
   assert.deepEqual(
     p.start.map((x) => x.id),
     [s1, `${id}.s2`],
