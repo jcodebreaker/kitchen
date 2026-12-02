@@ -560,7 +560,11 @@ test("a lane kitchen run opened is claimed before its session starts: an in-sess
   const [id] = listJobs(r).map((j) => j.id);
   const s = await start(r, id, "intake", { by: "run" });
   assert.ok("key" in s);
-  assert.deepEqual(findJob(r, id).running?.session, { pid: 0, start: null, pending: true });
+  // ADR 0045: a Claude lane takes live input from its start: a message to it says so before its session runs.
+  assert.deepEqual(findJob(r, id).running?.session, { pid: 0, start: null, pending: true, live: true });
+  const said: string[] = [];
+  await control.steer(r, id, "keep it small", (l) => said.push(l), { to: "intake" });
+  assert.match(said.join("\n"), /the intake agent reads it after its current step/);
   assert.ok(!finishing(findJob(r, id), () => false), "not Finishing: it hasn't started");
   const lock = tryFileLock(path.join(r, ".kitchen", "run.lock"));
   assert.ok("release" in lock);

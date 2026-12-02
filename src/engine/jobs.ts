@@ -867,7 +867,8 @@ export async function start(
       ...(wtConfig ? { wtConfig } : {}),
       // ADR 0030 §3: `kitchen run` claims the lane for its session before the session starts: an in-session
       // --restart-stranded leaves it while the run lives.
-      ...(o.by === "run" ? { session: { pid: 0, start: null, pending: true as const } } : {}),
+      // ADR 0045: a Claude lane it runs takes live input from its start, so a message to it says so at once.
+      ...(o.by === "run" ? { session: { pid: 0, start: null, pending: true as const, ...(cfg.agent.tool === "claude" ? { live: true as const } : {}) } } : {}),
     };
     if (tested) j.tested = retested(j.tested, tested);
     j.agentRuns.push({ key, role: ROLE_OF[lane], stage: lane, round: j.round, at: new Date(t0).toISOString(), stream, model });
