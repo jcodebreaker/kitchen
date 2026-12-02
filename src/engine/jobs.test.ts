@@ -389,7 +389,8 @@ test("steering reaches the next lane; pause parks after the lane; stop drops the
   const id = await toBuild(r);
   await control.steer(r, id, "keep it to one line", quiet);
   const s = await open(r, id, "build");
-  assert.match(fs.readFileSync(s.brief, "utf8"), /## Operator notes[\s\S]*> keep it to one line/);
+  // ADR 0045 §4: a steer is the person's instruction within the ticket (build, QA and review read every one).
+  assert.match(fs.readFileSync(s.brief, "utf8"), /## What the person told this job's agents[\s\S]*> keep it to one line/);
   const m = fs.readFileSync(path.join(dirOf(r, id), "messages.jsonl"), "utf8");
   assert.match(m, /"status":"read","stage":"build","by":"build agent"/);
   assert.equal(await control.pause(r, id, quiet), 0);
