@@ -37,11 +37,13 @@ export function parseEvery(s = "1h"): Every {
 }
 
 const hash = (s: string, n: number) => createHash("sha256").update(s).digest("hex").slice(0, n);
+/** A check's text on one line, as it is filed, named and kept. */
+const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
 /** One collect per repo; one check per repo and text (the same text again replaces it). */
 export const scheduleId = (repo: string, task: Task = COLLECT) =>
   task.name === "collect"
     ? `dev.kitchen.collect.${hash(path.resolve(repo), 10)}`
-    : `dev.kitchen.check.${hash(path.resolve(repo), 10)}.${hash(task.text.replace(/\s+/g, " ").trim(), 8)}`;
+    : `dev.kitchen.check.${hash(path.resolve(repo), 10)}.${hash(oneLine(task.text), 8)}`;
 
 /** Pure: what the OS runs on each tick. A check says it came from this schedule, and how often (`--from-schedule day`). */
 export function argvOf(node: string, cli: string, repo: string, task: Task = COLLECT, every?: Every): string[] {
@@ -56,7 +58,7 @@ export function argvOf(node: string, cli: string, repo: string, task: Task = COL
         path.resolve(repo),
         ...(task.into ? ["--into", task.into] : []),
         ...(every ? ["--from-schedule", label(every)] : []),
-        task.text.replace(/\s+/g, " ").trim(),
+        oneLine(task.text),
       ];
 }
 const what = (t: Task) => (t.name === "collect" ? "Kitchen collect" : "Kitchen check");
@@ -113,6 +115,9 @@ export function systemdUnits(o: { id: string; argv: string[]; repo: string; ever
 }
 
 export type Where = { platform?: NodeJS.Platform; home?: string; run?: Run; uid?: number };
+const plistOf = (home: string, id: string) => path.join(home, "Library", "LaunchAgents", `${id}.plist`);
+const unitDir = (home: string) => path.join(home, ".config", "systemd", "user");
+const domainOf = (w: Where) => `gui/${w.uid ?? process.getuid?.() ?? 501}`;
 
 export function installSchedule(repo: string, cli: string, every: Every, w: Where = {}, task: Task = COLLECT): string[] {
   const platform = w.platform ?? process.platform;
@@ -123,10 +128,10 @@ export function installSchedule(repo: string, cli: string, every: Every, w: Wher
   const runs = task.name === "collect" ? "collect runs" : `the check "${task.text.slice(0, 60)}" is filed`;
   const PATH = process.env.PATH ?? "/usr/bin:/bin";
   if (platform === "darwin") {
-    const f = path.join(home, "Library", "LaunchAgents", `${id}.plist`);
+    const f = plistOf(home, id);
     fs.mkdirSync(path.dirname(f), { recursive: true });
     const log = path.join(repo, ".kitchen", logOf(task));
-    const domain = `gui/${w.uid ?? process.getuid?.() ?? 501}`;
+    const domain = domainOf(w);
     if (fs.existsSync(f))
       try {
         run("launchctl", ["bootout", `${domain}/${id}`]);
@@ -136,7 +141,7 @@ export function installSchedule(repo: string, cli: string, every: Every, w: Wher
     return [`installed ${f}`, `${runs} every ${label(every)} (a run missed while asleep runs on wake); the log is .kitchen/${logOf(task)}`];
   }
   if (platform === "linux") {
-    const d = path.join(home, ".config", "systemd", "user");
+    const d = unitDir(home);
     fs.mkdirSync(d, { recursive: true });
     const u = systemdUnits({ id, argv, repo: path.resolve(repo), every, path: PATH, what: what(task) });
     fs.writeFileSync(path.join(d, `${id}.service`), u.service);
@@ -157,16 +162,16 @@ export function removeSchedule(repo: string, w: Where = {}, task: Task = COLLECT
   const id = scheduleId(repo, task);
   const none = task.name === "collect" ? "no schedule installed for this repo" : `no schedule for the check "${task.text.slice(0, 60)}" in this repo`;
   if (platform === "darwin") {
-    const f = path.join(home, "Library", "LaunchAgents", `${id}.plist`);
+    const f = plistOf(home, id);
     if (!fs.existsSync(f)) return [none];
     try {
-      run("launchctl", ["bootout", `gui/${w.uid ?? process.getuid?.() ?? 501}/${id}`]);
+      run("launchctl", ["bootout", `${domainOf(w)}/${id}`]);
     } catch {}
     fs.rmSync(f, { force: true });
     return [`removed ${f}`];
   }
   if (platform === "linux") {
-    const d = path.join(home, ".config", "systemd", "user");
+    const d = unitDir(home);
     if (!fs.existsSync(path.join(d, `${id}.timer`))) return [none];
     try {
       run("systemctl", ["--user", "disable", "--now", `${id}.timer`]);
@@ -205,7 +210,7 @@ export function keep(repo: string, task: Task, every: Every | null, now = new Da
  * files this check on each tick, and keep this repo's list (`kitchen schedules`) in step.
  */
 export function scheduleCheck(repo: string, cli: string, text: string, every: string, w: Where = {}, into?: string): string[] {
-  const task: Task = { name: "check", text: text.replace(/\s+/g, " ").trim(), ...(into ? { into } : {}) };
+  const task: Task = { name: "check", text: oneLine(text), ...(into ? { into } : {}) };
   if (!task.text) throw new Error('kitchen ticket --check --every needs the check\'s text: "<what to check>"');
   if (/^(off|never|none|remove)$/i.test(every.trim())) {
     const lines = removeSchedule(repo, w, task);

@@ -5,7 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { prepareOf, runChecks } from "../checks/run-checks.ts";
-import { checksFor, loadConfig } from "../config.ts";
+import { checksFor, configFile, loadConfig } from "../config.ts";
 import { currentBranch, git, revParse } from "../engine/git.ts";
 import { ensureStaging } from "../engine/staging.ts";
 import { writeAtomic } from "../engine/store.ts";
@@ -55,16 +55,12 @@ export async function init(o: InitOpts, out: (l: string) => void): Promise<numbe
   // 1. kitchen.yaml: the checks, how to start the app, staging from the branch you are on
   const det = detectChecks(repo);
   const own = hasOwnChecks(repo);
-  let app: DetectedApp | null =
-    fs.existsSync(path.join(repo, "kitchen.yaml")) && /^app\s*:/m.test(fs.readFileSync(path.join(repo, "kitchen.yaml"), "utf8")) ? null : detectApp(repo);
+  // A kitchen.yaml that already says how to start the app keeps it: nothing is detected or asked.
+  const ownApp = fs.existsSync(configFile(repo)) && /^app\s*:/m.test(fs.readFileSync(configFile(repo), "utf8"));
+  let app: DetectedApp | null = ownApp ? null : detectApp(repo);
   let asked = false;
   const legacyToolkit = fs.existsSync(path.join(repo, ".kitchen", "toolkit", "bin", "dev"));
-  if (
-    !app &&
-    !legacyToolkit &&
-    o.ask &&
-    !/^app\s*:/m.test(fs.existsSync(path.join(repo, "kitchen.yaml")) ? fs.readFileSync(path.join(repo, "kitchen.yaml"), "utf8") : "")
-  ) {
+  if (!app && !legacyToolkit && o.ask && !ownApp) {
     const a = (await o.ask("How do I start your app? (a command that serves it on $PORT; Enter if there is no app) ")).trim();
     if (a) {
       app = { start: a, health: "/", from: "your answer" };
@@ -90,7 +86,7 @@ export async function init(o: InitOpts, out: (l: string) => void): Promise<numbe
     const t = await ghOk(process.env.KITCHEN_GH_BIN || "gh", ["auth", "token"]);
     if (t.code === 0) {
       // ADR 0026 §4: on GitHub a person merges: Kitchen opens the PR with the Report (staging.merge: pr).
-      const f = path.join(repo, "kitchen.yaml");
+      const f = configFile(repo);
       const text = fs.readFileSync(f, "utf8").replace(/^(staging: \{.*?)( \})$/m, "$1, merge: pr$2");
       fs.writeFileSync(
         f,

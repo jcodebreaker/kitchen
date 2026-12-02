@@ -2,7 +2,7 @@
 // skill (the same file for Claude Code and Codex) and Kitchen's .gitignore entries. Each step is idempotent.
 import fs from "node:fs";
 import path from "node:path";
-import { loadConfig } from "../config.ts";
+import { configFile, loadConfig } from "../config.ts";
 import type { DetectedApp } from "./detect-app.ts";
 import type { Detected } from "./detect-checks.ts";
 
@@ -70,7 +70,7 @@ export function addGitignore(repo: string): string[] {
 /** The tool a new kitchen.yaml names: the flag, the file's own, or the agent that started us. */
 export function toolFor(repo: string, flag?: "claude" | "codex"): string {
   if (flag) return flag;
-  if (fs.existsSync(path.join(repo, "kitchen.yaml"))) return loadConfig(repo).agent.tool;
+  if (fs.existsSync(configFile(repo))) return loadConfig(repo).agent.tool;
   return process.env.CODEX_SANDBOX || process.env.CODEX_HOME ? "codex" : "claude";
 }
 
@@ -166,7 +166,7 @@ const REQUIRES_HINT = [
 
 /** The config the person already has decides: a kitchen.yaml that names checks keeps them, whoever runs (quick init or the build). */
 export const hasOwnChecks = (repo: string): boolean => {
-  const f = path.join(repo, "kitchen.yaml");
+  const f = configFile(repo);
   return fs.existsSync(f) && /^checks\s*:/m.test(fs.readFileSync(f, "utf8"));
 };
 
@@ -181,7 +181,7 @@ export function writeConfig(
   d: Detected | null,
   o: { proposed?: boolean; app?: DetectedApp | null; appAsked?: boolean; base?: string } = {},
 ): { written: boolean; checksAdded: boolean; installAdded: boolean; appAdded: boolean } {
-  const f = path.join(repo, "kitchen.yaml");
+  const f = configFile(repo);
   const checks = !!d?.checks.length;
   if (!fs.existsSync(f)) {
     fs.writeFileSync(f, `${KITCHEN_YAML(tool, o.base ?? "main")}${appYaml(o.app ?? null, { asked: o.appAsked })}${d && checks ? checksYaml(d, o) : ""}`);

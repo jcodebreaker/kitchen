@@ -14,6 +14,9 @@ const ago = (iso: string) => {
   return s < 90 ? `${s}s ago` : s < 5400 ? `${Math.round(s / 60)}m ago` : `${Math.round(s / 3600)}h ago`;
 };
 
+/** The job's Report, once written; else null. */
+const reportOf = (jobDir: string) => (fs.existsSync(path.join(jobDir, "report.html")) ? path.join(jobDir, "report.html") : null);
+
 /** The stage column: why a waiting job waits, beside its stage. Pure. */
 export function stageLabel(j: Job): string {
   if (j.stage === "paused") return `paused(${j.pausedReason ?? "?"}, from ${j.pausedFrom})`;
@@ -25,7 +28,8 @@ export function stageLabel(j: Job): string {
 }
 
 export function statusLine(j: Job, jobDir: string): string {
-  const report = fs.existsSync(path.join(jobDir, "report.html")) ? `  ${path.join(jobDir, "report.html")}` : "";
+  const r = reportOf(jobDir);
+  const report = r ? `  ${r}` : "";
   const into = j.target ? ` into ${j.target}` : "";
   // ADR 0028: a check says what it found, never a merge.
   const merged = j.check?.result
@@ -75,7 +79,7 @@ export function status(repo: string, out: Out, opts: { json?: boolean; all?: boo
                   roundLimit: e.job.roundLimit,
                   held: e.job.held ?? null,
                   merged: e.job.merged ?? null,
-                  report: fs.existsSync(path.join(jobDirOf(repo, e.id), "report.html")) ? path.join(jobDirOf(repo, e.id), "report.html") : null,
+                  report: reportOf(jobDirOf(repo, e.id)),
                   updatedAt: e.job.updatedAt,
                   ...(e.job.archived ? { removed: e.job.archived.at } : {}),
                 },

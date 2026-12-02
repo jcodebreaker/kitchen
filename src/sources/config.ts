@@ -10,7 +10,6 @@ import { kitchenDir, writeAtomic } from "../engine/store.ts";
 export type GithubSource = { kind: "github"; name: string; repo: string; label: string };
 export type SlackSource = { kind: "slack"; name: string; channel: string; channelName?: string; emoji: string };
 export type SourceConfig = GithubSource | SlackSource;
-export type SourceKind = SourceConfig["kind"] | "kitchen" | "manual";
 
 export type SourceState = {
   /** GitHub: the newest `updated_at` seen; Slack: the newest message `ts` seen. Moves only after a complete read. */
