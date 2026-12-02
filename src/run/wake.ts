@@ -2,9 +2,8 @@
 // run) wakes Kitchen wherever it is called, the CLI or the dashboard: `kitchen run --detach` when no orchestrator
 // works the queue. Inside an orchestrator session (KITCHEN_ORCHESTRATOR) nothing starts: that session picks it up.
 import { orchestrator } from "../dashboard/data.ts";
-import { readStopped, run } from "./orchestrator.ts";
+import { type Out, readStopped, run } from "./orchestrator.ts";
 
-type Out = (l: string) => void;
 export type Starter = (repo: string, out: Out) => Promise<number> | number;
 
 /**
