@@ -114,7 +114,6 @@ export async function restartDashboard(
     print(`this Kitchen build's dashboard doesn't start (${why}): nothing was stopped`);
     return 1;
   }
-  fs.mkdirSync(home, { recursive: true });
   const log = path.join(home, "dashboard.log");
   const fd = fs.openSync(log, "a");
   if (who?.pid) {

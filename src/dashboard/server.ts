@@ -82,6 +82,8 @@ function decoded(s: string): string | null {
     return null;
   }
 }
+/** A screenshot's or transcript's content type (a QA screenshot is a png or a jpeg only). */
+const typeOf = (f: string) => (/\.png$/i.test(f) ? "image/png" : /\.jpe?g$/i.test(f) ? "image/jpeg" : "text/plain; charset=utf-8");
 /** The id names one of the repo's jobs. */
 const isJob = (repo: string, id: string) => JOB_ID.test(id) && scanJobs(repo).some((e) => e.id === id && e.job);
 
@@ -200,8 +202,7 @@ export function dashboardServer(
         if (rel === null) return send(400, "text/plain", "bad path\n");
         const f = evidenceFile(repo, rel);
         if (!f) return send(404, "text/plain", "no such evidence\n");
-        const type = /\.png$/i.test(f) ? "image/png" : /\.jpe?g$/i.test(f) ? "image/jpeg" : "text/plain; charset=utf-8";
-        return send(200, type, fs.readFileSync(f), { "content-security-policy": REPORT_CSP });
+        return send(200, typeOf(f), fs.readFileSync(f), { "content-security-policy": REPORT_CSP });
       }
       const q = /^\/jobs\/([^/]+)\/qa\/(\d{1,3})\/(.+)$/.exec(route);
       if (q) {
@@ -210,7 +211,7 @@ export function dashboardServer(
         if (id === null || rel === null) return send(400, "text/plain", "bad path\n");
         const f = isJob(repo, id) ? qaShot(repo, id, Number(q[2]), rel) : null;
         if (!f) return send(404, "text/plain", "no such screenshot\n");
-        return send(200, /\.png$/i.test(f) ? "image/png" : "image/jpeg", fs.readFileSync(f), { "content-security-policy": REPORT_CSP });
+        return send(200, typeOf(f), fs.readFileSync(f), { "content-security-policy": REPORT_CSP });
       }
       const m = /^\/jobs\/([^/]+)\/(report\.html|detail\.json)$/.exec(route);
       if (m) {
