@@ -24,3 +24,14 @@ test("kitchen job and kitchen qa with no verb print their verbs, as --help does,
     assert.ok(!r.stderr.includes("needs <id>"), name);
   }
 });
+
+test("kitchen run --max-usd takes a number of dollars above 0: anything else is refused and nothing starts", () => {
+  for (const bad of ["abc", "0", "-5", "Infinity"]) {
+    // --print: were it let through, the run would only print its lane commands.
+    const r = kitchen("run", "--print", "--max-usd", bad);
+    assert.equal(r.status, 2, bad);
+    assert.match(r.stderr, /--max-usd/, bad);
+    assert.equal(r.stderr.trim().split("\n").length, 1, bad);
+    assert.equal(r.stdout, "", bad);
+  }
+});

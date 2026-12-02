@@ -125,6 +125,12 @@ async function main(argv: string[]): Promise<number> {
         );
         return 2;
       }
+      // The run's budget: dollars above 0, as agent.max_usd in kitchen.yaml.
+      const maxUsd = v("max-usd") === undefined ? undefined : Number(v("max-usd"));
+      if (maxUsd !== undefined && !(Number.isFinite(maxUsd) && maxUsd > 0)) {
+        console.error(`kitchen run: --max-usd takes a number of dollars above 0 (got ${v("max-usd")}). Nothing started.`);
+        return 2;
+      }
       // ADR 0046: a stopped run started again in the background, unless one works the queue (run/wake.ts).
       if (f.flags.has("--wake")) {
         const lines: string[] = [`kitchen run --wake (${path.basename(repo)})`];
@@ -138,7 +144,7 @@ async function main(argv: string[]): Promise<number> {
           detach: f.flags.has("--detach"),
           stop: f.flags.has("--stop"),
           print: f.flags.has("--print"),
-          maxUsd: v("max-usd") ? Number(v("max-usd")) : undefined,
+          maxUsd,
           cli: import.meta.filename,
         },
         out,
