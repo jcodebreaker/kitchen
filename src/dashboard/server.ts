@@ -1,7 +1,8 @@
 // `kitchen dashboard`: the page (dashboard/dashboard.html) and its data, on 127.0.0.1 only, for every repo on the
 // list (repos.ts, ADR 0019); the routes below sit under /r/<key>/, and a key not on the list is a 404.
 // `kitchen dashboard --private` (or --port n) serves the one repo it runs in, on the routes as written.
-//   GET  /                         the page, with this launch's token in it (no CDN, nothing from elsewhere; system fonts)
+//   GET  /                         the page, with this launch's token in it (no CDN, nothing from elsewhere)
+//   GET  /fonts/<name>.woff2       ADR 0048: the page's fonts (Hanken Grotesk, JetBrains Mono), shipped in dashboard/fonts/
 //   GET  /kitchen.json             { kitchen: true, version, private, pid, home, repo? }: a second `kitchen dashboard` asks the port
 //                                  who holds it (`--restart` stops that pid and starts this build in the same mode)
 //   GET  /repos.json               (the list) each repo's key, name, path and its needs-you, running and job counts
@@ -41,6 +42,8 @@ import { evidenceFile, inboxSnapshot } from "./inbox.ts";
 import { addRepo, kitchenHome, type RepoEntry, type RepoList, readRepos, shownPath } from "./repos.ts";
 
 export const DASHBOARD_HTML = path.resolve(import.meta.dirname, "..", "..", "dashboard", "dashboard.html");
+/** ADR 0048: the page's own fonts (SIL OFL, licences beside them), served from here: never from a font CDN. */
+export const FONTS_DIR = path.resolve(import.meta.dirname, "..", "..", "dashboard", "fonts");
 export const DEFAULT_PORT = 7357;
 /** A POST body larger than this is refused unread. */
 export const MAX_BODY = 16 * 1024;
@@ -53,9 +56,17 @@ const HEADERS = {
   "x-frame-options": "DENY",
   "content-security-policy": "default-src 'none'; frame-ancestors 'none'",
 };
-/** The page's own: its inline script and styles, its own data, data: images, the system's fonts; nothing from elsewhere; never framed. */
+/** The page's own: its inline script and styles, its own data, data: images, its own fonts; nothing from elsewhere; never framed. */
 export const PAGE_CSP =
-  "default-src 'none'; connect-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+  "default-src 'none'; connect-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+/** A font file the page may load (`/fonts/hanken-grotesk-latin-400-normal.woff2`), or null. */
+export function fontFile(route: string): string | null {
+  const m = /^\/fonts\/([a-z0-9-]+\.woff2)$/.exec(route);
+  if (!m) return null;
+  const f = path.join(FONTS_DIR, m[1]);
+  return fs.existsSync(f) && fs.statSync(f).isFile() ? f : null;
+}
 /** A Report: no script at all. */
 export const REPORT_CSP = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
@@ -114,6 +125,11 @@ export function dashboardServer(
           .replace("__KITCHEN_LAUNCH__", launch)
           .replace("__KITCHEN_MODE__", one === null ? "repos" : "one");
         return send(200, "text/html; charset=utf-8", page, { "content-security-policy": PAGE_CSP });
+      }
+      if (get && url.pathname.startsWith("/fonts/")) {
+        const f = fontFile(url.pathname);
+        if (!f) return send(404, "text/plain", "no such font\n");
+        return send(200, "font/woff2", fs.readFileSync(f), { "cache-control": "public, max-age=604800" });
       }
       // Which repo, and the route inside it: the one repo, or the listed repo /r/<key>/ names.
       let repo = one ?? "";

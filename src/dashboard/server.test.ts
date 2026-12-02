@@ -60,6 +60,18 @@ test("the page carries this launch's token; no Toolkit, no Setup endpoint", asyn
   assert.equal((await fetch(`${base}/setup.json`)).status, 404);
 });
 
+test("ADR 0048: the page's fonts come from this server (woff2, cached); nothing else is served from /fonts/", async () => {
+  const page = await fetch(base);
+  assert.match(page.headers.get("content-security-policy") ?? "", /font-src 'self'/);
+  assert.ok(!/fonts\.googleapis|fonts\.gstatic/.test(await page.text()));
+  const f = await fetch(`${base}/fonts/hanken-grotesk-latin-400-normal.woff2`);
+  assert.equal(f.status, 200);
+  assert.equal(f.headers.get("content-type"), "font/woff2");
+  assert.match(f.headers.get("cache-control") ?? "", /max-age=/);
+  for (const bad of ["/fonts/OFL-hanken-grotesk.txt", "/fonts/..%2Fdashboard.html", "/fonts/nope.woff2"])
+    assert.equal((await fetch(base + bad)).status, 404, bad);
+});
+
 test("a job held at Ready needs you until you act: Needs you, not Done", () => {
   assert.equal(stateOf({ stage: "ready" }), "you");
   assert.equal(laneOf({ stage: "ready" }), "you");

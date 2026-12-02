@@ -302,6 +302,11 @@ export type JobCard = {
   live: Ev | null;
   /** ADR 0045: the agent whose live line that is, by name ("Builder"); null with no lane open. */
   who: string | null;
+  /**
+   * ADR 0048: each agent session working on it now, for a row's line per agent: its key opens its conversation; a
+   * work stream's builder carries its number (`n`, else 0) and its own live line (else null: the job's `live`).
+   */
+  runs: { key: string; lane: string; nm: string; n: number; live: Ev | null }[];
   /** A lane agent works on it now (a lane is open and an orchestrator is alive). */
   runnerOn: boolean;
   /** ADR 0030 §3: its lane session ended and Kitchen hasn't finished the lane yet. */
@@ -363,6 +368,8 @@ export type StreamRow = {
   st: "run" | "ok" | "wait" | "you" | "paused";
   files: string[];
   model: string | null;
+  /** ADR 0048: its builder's session while it works (a row's agent line opens that conversation), else null. */
+  key: string | null;
   live: Ev | null;
   /** Its builder's last words (its finish line), once it ended. */
   line: string | null;
@@ -394,6 +401,7 @@ export function streamRows(repo: string, j: Pick<Job, "id" | "streams">, jobs: J
                 : "wait",
         files: k.files ?? [],
         model: last?.model ?? null,
+        key: k.running?.key ?? null,
         live: (cur && fs.existsSync(cur) ? activityOf(cur, [k.worktree, repo]) : []).at(-1) ?? null,
         line: k.running ? null : (last?.line ?? k.pausedReason ?? null),
       };
@@ -578,6 +586,12 @@ export async function snapshot(repo: string, now = Date.now()): Promise<Snapshot
         null,
       // ADR 0047: while its streams build, the job's live line is a builder's.
       who: j.running ? (AGENT_NAMES[j.running.lane] ?? null) : streaming ? (AGENT_NAMES.build ?? null) : null,
+      // ADR 0048: each agent session working on it now: its own lane's, else each building stream's (B1, B2…).
+      runs: j.running
+        ? [{ key: j.running.key, lane: j.running.lane, nm: AGENT_NAMES[j.running.lane] ?? j.running.lane, n: 0, live: null }]
+        : (streams ?? [])
+            .filter((x) => x.st === "run" && x.key)
+            .map((x) => ({ key: x.key as string, lane: "build", nm: `Builder ${x.n}`, n: x.n, live: x.live })),
       runnerOn: (!!j.running || streaming) && orch.running,
       // ADR 0030 §3: only while the run that would finish it lives; after --stop the lane waits for the next run.
       finishing: !!run && finishing(j),
