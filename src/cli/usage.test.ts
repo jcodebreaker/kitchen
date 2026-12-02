@@ -35,3 +35,10 @@ test("kitchen run --max-usd takes a number of dollars above 0: anything else is 
     assert.equal(r.stdout, "", bad);
   }
 });
+
+test("kitchen status --help names --all, the removed jobs too", () => {
+  const r = kitchen("status", "--help");
+  assert.equal(r.status, 0);
+  assert.match(r.stdout, /^usage: kitchen status \[--json\] \[--all\]/);
+  assert.match(r.stdout, /\n {2}--all +.*removed/);
+});
