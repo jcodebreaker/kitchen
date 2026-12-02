@@ -28,6 +28,7 @@ The person's words: Sous-chef is "my own executive assistant to the swarm of age
      - `round`: a job went back to build;
      - `needs-human`;
      - `needs-info`: intake wants answers;
+     - `held`: a job passed but waits at Ready for the person (a large diff or high risk to review, a merge that failed, a feature the merge check saw fail, its PR open). Added after a merge into a missing staging branch sat at Ready unreported: Ready waits on the person as much as needs-human does;
      - `merged`.
    - The host checks every 30 s, so detection works when no `kitchen run` is alive.
 3. **Safe actions: Sous-chef acts alone and leaves a note.**
@@ -43,7 +44,7 @@ The person's words: Sous-chef is "my own executive assistant to the swarm of age
    - Merging is never Sous-chef's: a guard hook in its session refuses `kitchen merge`, `gh pr merge` and git pushes to staging or main.
 5. **Unclear tickets.** A `needs-info` event makes Sous-chef run the refine conversation (ADR 0020) with the person in its terminal, then file the answer with the existing verb. The separate `/kitchen refine` step goes away; its brief writer stays.
 6. **Reaching the person.**
-   - A job that goes to needs-human or needs-info, or a Sous-chef question, shows in three places:
+   - A job that goes to needs-human or needs-info, is held at Ready for the person, or a Sous-chef question, shows in three places:
      - a Mac notification (`osascript`; `notify-send` on Linux), sent by Kitchen code so it works even without Sous-chef;
      - the dashboard's Needs-you row, with an answer box;
      - the terminal.

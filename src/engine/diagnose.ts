@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { type Config, targetOf } from "../config.ts";
 import { type Job, MERGE_CHECK_SAW, QA_BLOCKED } from "./machine.ts";
-import { JOB_ID, roundDir } from "./store.ts";
+import { numOf, roundDir } from "./store.ts";
 
 export type FailKind = "checks" | "app" | "lane" | "merge" | "proposals";
 export type Diagnosis = { what: string; line: string; next: string };
@@ -133,7 +133,7 @@ export function failureOf(dir: string, j: Job, cfg?: Pick<Config, "staging">): F
   if (j.stage !== "needs-human" && !ready) return null;
   const why = (ready ? j.held?.replace(/^not merged: /, "") : j.pausedReason) ?? "";
   const target = cfg ? targetOf(cfg, j) : (j.target ?? "staging");
-  const num = JOB_ID.exec(j.id)?.[1] ?? j.id;
+  const num = numOf(j.id);
   const at = (rel: string, kind: FailKind, o: Parameters<typeof diagnose>[2]): Failure => {
     const text = read(path.join(dir, rel));
     return { ...diagnose(kind, text, { why, target, ready, num, ...o }), kind, log: text ? rel : null, raw: text ? tail(text) : why };

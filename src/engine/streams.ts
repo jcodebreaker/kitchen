@@ -7,11 +7,14 @@
 // Pure: parseStreams, filesOverlap, streamBrief, joinBrief. The rest reads and writes the repo.
 import fs from "node:fs";
 import path from "node:path";
-import { branchExists, commitArgs, git, revParse } from "./git.ts";
+import { abortMerge, branchExists, commitArgs, git, unmergedFiles } from "./git.ts";
+import { list } from "./intake.ts";
 import { matchPath } from "./lanes.ts";
 import { JOIN_LIMIT, type Job, streamId } from "./machine.ts";
 import { dropTrial } from "./staging.ts";
-import { createStream, jobDirOf, kitchenMoves, roundDir, shortTitle, streamsOf, updateJob, worktreeOf, writeAtomic } from "./store.ts";
+import { createStream, jobDirOf, kitchenMoves, roundDir, streamsOf, updateJob, worktreeOf, writeAtomic } from "./store.ts";
+import { fence } from "./text.ts";
+import { shortTitle } from "./titles.ts";
 
 export type Stream = { name: string; goal: string; owns: string[] };
 /** Intake's split: the streams, in order, and the shared contract every stream's brief quotes word for word. */
@@ -20,16 +23,6 @@ export const STREAMS_MIN = 2;
 export const STREAMS_MAX = 5;
 
 const header = (text: string, k: string) => new RegExp(`^(?:[-*][ \\t]+)?${k}:[ \\t]*(.*)$`, "mi").exec(text)?.[1].trim() ?? "";
-const list = (v: string) =>
-  v
-    .split(/[,\s]+/)
-    .map((x) => x.replace(/^[`'"]+|[`'".;]+$/g, ""))
-    .filter((x) => x && !/^(none|-|n\/a)$/i.test(x));
-const fence = (s: string) => {
-  let f = "~~~~";
-  while (s.includes(f)) f += "~";
-  return f;
-};
 
 const GLOB = /[*?[]/;
 const norm = (f: string) => f.replace(/^\.\//, "").replace(/\/+$/, "");
@@ -276,7 +269,7 @@ export async function mergeStreams(repo: string, job: Job, streams: Job[]): Prom
       merged.push(n);
       continue;
     }
-    if (await revParse(wt, "MERGE_HEAD")) await git(wt, ["merge", "--abort"], { allowFail: true });
+    await abortMerge(wt);
     failed.push(c);
   }
   const first = failed[0];
@@ -285,9 +278,9 @@ export async function mergeStreams(repo: string, job: Job, streams: Job[]): Prom
   const n = first.stream?.n ?? 0;
   // The others merged since, so this one went in after all.
   if (!r.code) return { merged: [...merged, n], conflict: null, pending: failed.slice(1).map((c) => c.stream?.n ?? 0) };
-  const files = (await git(wt, ["diff", "--name-only", "--diff-filter=U"], { allowFail: true })).stdout.split("\n").filter(Boolean);
+  const files = await unmergedFiles(wt);
   if (!files.length) {
-    if (await revParse(wt, "MERGE_HEAD")) await git(wt, ["merge", "--abort"], { allowFail: true });
+    await abortMerge(wt);
     throw new Error(`could not merge ${first.branch} into ${job.branch}: ${(r.stderr || r.stdout).trim().split("\n").pop()}`);
   }
   return { merged, conflict: { n, name: first.stream?.name ?? "", branch: first.branch, files }, pending: failed.slice(1).map((c) => c.stream?.n ?? 0) };

@@ -24,7 +24,6 @@
 // the Host check (DNS rebinding), an Origin, when sent, that is this server's own, the per-launch
 // token in `x-kitchen-token`, and `content-type: application/json`. A cross-site form or simple
 // request can send neither that header nor that type, and can't read the token.
-import { spawn, spawnSync } from "node:child_process";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
@@ -32,14 +31,17 @@ import path from "node:path";
 import { loadConfig } from "../config.ts";
 import { JOB_ID, jobDirOf, scanJobs } from "../engine/store.ts";
 import { type Listing, listModels } from "../models/models.ts";
-import { withoutSousChef } from "../run/orchestrator.ts";
 import { KITCHEN_VERSION, staleWatch } from "../version.ts";
 import { act, BadRequest } from "./actions.ts";
 import { branchesOf } from "./branches.ts";
-import { snapshot } from "./data.ts";
+import { repoCounts, snapshot } from "./data.ts";
 import { detail, qaShot } from "./detail.ts";
 import { evidenceFile, inboxSnapshot } from "./inbox.ts";
 import { addRepo, kitchenHome, type RepoEntry, type RepoList, readRepos, shownPath } from "./repos.ts";
+import { whoHolds } from "./restart.ts";
+
+/** ADR 0032 §1: `kitchen dashboard --restart` (restart.ts). */
+export { restartDashboard } from "./restart.ts";
 
 export const DASHBOARD_HTML = path.resolve(import.meta.dirname, "..", "..", "dashboard", "dashboard.html");
 /** ADR 0048: the page's own fonts (SIL OFL, licences beside them), served from here: never from a font CDN. */
@@ -71,6 +73,19 @@ export function fontFile(route: string): string | null {
 export const REPORT_CSP = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 const LOCAL = ["127.0.0.1", "localhost", "[::1]"];
+
+/** A path segment decoded, or null when it is malformed. */
+function decoded(s: string): string | null {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return null;
+  }
+}
+/** A screenshot's or transcript's content type (a QA screenshot is a png or a jpeg only). */
+const typeOf = (f: string) => (/\.png$/i.test(f) ? "image/png" : /\.jpe?g$/i.test(f) ? "image/jpeg" : "text/plain; charset=utf-8");
+/** The id names one of the repo's jobs. */
+const isJob = (repo: string, id: string) => JOB_ID.test(id) && scanJobs(repo).some((e) => e.id === id && e.job);
 
 /** Pure: why a POST is refused, or null. `port` is the one this server listens on. */
 export function refusePost(h: http.IncomingHttpHeaders, token: string, port: number): { code: number; why: string } | null {
@@ -136,7 +151,7 @@ export function dashboardServer(
       let route = url.pathname;
       if (one === null) {
         const { repos, last } = list();
-        if (get && route === "/repos.json") return json(200, { repos: await Promise.all(repos.map(counts)), last, launch });
+        if (get && route === "/repos.json") return json(200, { repos: repos.map(counts), last, launch });
         const r = /^\/r\/([A-Za-z0-9._-]+)(\/.*)$/.exec(route);
         const e = r && repos.find((x) => x.key === r[1]);
         if (!r || !e) return send(404, "text/plain", "not found\n");
@@ -183,40 +198,26 @@ export function dashboardServer(
       if (route === "/models.json") return json(200, await modelsListing(repo));
       if (route === "/branches.json") return json(200, await branchesOf(repo));
       if (route.startsWith("/inbox/")) {
-        let rel: string;
-        try {
-          rel = decodeURIComponent(route.slice("/inbox/".length));
-        } catch {
-          return send(400, "text/plain", "bad path\n");
-        }
+        const rel = decoded(route.slice("/inbox/".length));
+        if (rel === null) return send(400, "text/plain", "bad path\n");
         const f = evidenceFile(repo, rel);
         if (!f) return send(404, "text/plain", "no such evidence\n");
-        const type = /\.png$/i.test(f) ? "image/png" : /\.jpe?g$/i.test(f) ? "image/jpeg" : "text/plain; charset=utf-8";
-        return send(200, type, fs.readFileSync(f), { "content-security-policy": REPORT_CSP });
+        return send(200, typeOf(f), fs.readFileSync(f), { "content-security-policy": REPORT_CSP });
       }
       const q = /^\/jobs\/([^/]+)\/qa\/(\d{1,3})\/(.+)$/.exec(route);
       if (q) {
-        let id: string;
-        let rel: string;
-        try {
-          id = decodeURIComponent(q[1]);
-          rel = decodeURIComponent(q[3]);
-        } catch {
-          return send(400, "text/plain", "bad path\n");
-        }
-        const f = JOB_ID.test(id) && scanJobs(repo).some((e) => e.id === id && e.job) ? qaShot(repo, id, Number(q[2]), rel) : null;
+        const id = decoded(q[1]);
+        const rel = decoded(q[3]);
+        if (id === null || rel === null) return send(400, "text/plain", "bad path\n");
+        const f = isJob(repo, id) ? qaShot(repo, id, Number(q[2]), rel) : null;
         if (!f) return send(404, "text/plain", "no such screenshot\n");
-        return send(200, /\.png$/i.test(f) ? "image/png" : "image/jpeg", fs.readFileSync(f), { "content-security-policy": REPORT_CSP });
+        return send(200, typeOf(f), fs.readFileSync(f), { "content-security-policy": REPORT_CSP });
       }
       const m = /^\/jobs\/([^/]+)\/(report\.html|detail\.json)$/.exec(route);
       if (m) {
-        let id: string;
-        try {
-          id = decodeURIComponent(m[1]);
-        } catch {
-          return send(400, "text/plain", "bad job id\n");
-        }
-        if (!JOB_ID.test(id) || !scanJobs(repo).some((e) => e.id === id && e.job)) return send(404, "text/plain", "no such job\n");
+        const id = decoded(m[1]);
+        if (id === null) return send(400, "text/plain", "bad job id\n");
+        if (!isJob(repo, id)) return send(404, "text/plain", "no such job\n");
         if (m[2] === "detail.json") return json(200, await detail(repo, id));
         const f = path.join(jobDirOf(repo, id), "report.html");
         if (!fs.existsSync(f)) return send(404, "text/plain", "no report yet\n");
@@ -249,43 +250,10 @@ export function modelsListing(repo: string, now = Date.now()): Promise<Listing> 
   LISTINGS.set(key, { at: now, l });
   return l;
 }
-export const forgetListing = () => LISTINGS.clear();
 
-/** A repo's line in the switcher: needs you, running, jobs (the page's own counts, from the same snapshot). */
-async function counts(e: RepoEntry) {
-  const s = await snapshot(e.path);
-  const n = (st: string) => s.jobs.filter((j) => j.state === st && j.pausedBy !== "stop").length;
-  return { key: e.key, name: path.basename(e.path), path: shownPath(e.path), you: n("you"), running: n("run"), jobs: s.jobs.length };
-}
-
-/** What holds the port: a Kitchen dashboard (shared or --private), or something else. */
-type Holder = { kitchen: true; private: boolean; pid: number | null; repo: string | null; home: string | null };
-async function whoHolds(port: number): Promise<Holder | null> {
-  try {
-    const r = await fetch(`http://127.0.0.1:${port}/kitchen.json`, { signal: AbortSignal.timeout(2000) });
-    const d = (await r.json()) as { kitchen?: unknown; private?: unknown; pid?: unknown; repo?: unknown; home?: unknown };
-    const str = (v: unknown) => (typeof v === "string" ? v : null);
-    return d.kitchen === true
-      ? { kitchen: true, private: d.private === true, pid: typeof d.pid === "number" ? d.pid : null, repo: str(d.repo), home: str(d.home) }
-      : null;
-  } catch {
-    return null;
-  }
-}
-
-/** True once the port can be bound (tried at least once, then every 150 ms until `ms` passed). */
-async function portFree(port: number, ms: number): Promise<boolean> {
-  const end = Date.now() + ms;
-  for (;;) {
-    const free = await new Promise<boolean>((resolve) => {
-      const t = http.createServer();
-      t.once("error", () => resolve(false));
-      t.listen(port, "127.0.0.1", () => t.close(() => resolve(true)));
-    });
-    if (free) return true;
-    if (Date.now() >= end) return false;
-    await new Promise((r) => setTimeout(r, 150));
-  }
+/** A repo's line in the switcher: needs you, running, jobs (the page's own counts, without building its snapshot). */
+function counts(e: RepoEntry) {
+  return { key: e.key, name: path.basename(e.path), path: shownPath(e.path), ...repoCounts(e.path) };
 }
 
 /**
@@ -296,117 +264,6 @@ export function checkBuild(): string {
   dashboardServer(null, { list: () => ({ repos: [], last: null }), stale: () => false });
   if (!fs.readFileSync(DASHBOARD_HTML, "utf8").includes("__KITCHEN_TOKEN__")) throw new Error(`${DASHBOARD_HTML} isn't the dashboard page`);
   return "dashboard ok";
-}
-
-/** The pid LISTENING on the port (lsof), or null. */
-function listenerOf(port: number): number | null {
-  const r = spawnSync("lsof", ["-nP", `-iTCP:${port}`, "-sTCP:LISTEN", "-t"], { encoding: "utf8", timeout: 10_000 });
-  const pid = Number((r.stdout ?? "").trim().split("\n")[0]);
-  return Number.isInteger(pid) && pid > 0 ? pid : null;
-}
-/** A process's command line (ps), or "". */
-const commandOf = (pid: number) => (spawnSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8", timeout: 10_000 }).stdout ?? "").trim();
-const isDir = (d: string) => {
-  try {
-    return fs.statSync(d).isDirectory();
-  } catch {
-    return false;
-  }
-};
-
-/**
- * ADR 0032 §1: `kitchen dashboard --restart`: stop the Kitchen dashboard on `port` and start this build there,
- * detached, in the same mode and with the same KITCHEN_HOME: shared (serving the list as it is: no repo is added,
- * wherever this runs), or --private for the repo it served.
- * - The pid /kitchen.json gives is stopped only when it is the process listening on the port and its command is a
- *   Kitchen CLI's `dashboard`; the home and repo it reports must be folders.
- * - This build must pass `dashboard --check` (its dashboard modules load, the page is there) before the old one is
- *   stopped.
- * Nothing on the port: start one (shared unless `private`). Something else there, or a Kitchen too old to give its
- * pid: say so and stop.
- */
-export async function restartDashboard(
-  repo: string,
-  port: number,
-  print: (l: string) => void,
-  o: { private?: boolean; cli: string; execArgv?: string[]; wait?: number },
-): Promise<number> {
-  const who = await whoHolds(port);
-  if (who && !who.pid) {
-    print(`port ${port} has a Kitchen dashboard too old to restart itself: stop it (Ctrl-C where it runs), then kitchen dashboard`);
-    return 1;
-  }
-  if (!who && !(await portFree(port, 0))) {
-    print(`port ${port} is taken by something that isn't a Kitchen dashboard: stop it, or pick another with --port`);
-    return 1;
-  }
-  if (who?.pid) {
-    const listening = listenerOf(port);
-    const cmd = commandOf(who.pid);
-    if (listening !== who.pid || !/\bdashboard\b/.test(cmd) || !/(cli\.[jt]s|kitchen)\b/.test(cmd)) {
-      print(
-        `port ${port} says pid ${who.pid} serves it, but ${listening ? `pid ${listening} listens there` : "no process could be seen listening there"}${cmd ? ` (pid ${who.pid}: ${cmd.slice(0, 120)})` : ""}: nothing was stopped`,
-      );
-      return 1;
-    }
-    if (who.home && !isDir(who.home)) {
-      print(`the running dashboard's KITCHEN_HOME (${who.home}) isn't a folder: nothing was stopped`);
-      return 1;
-    }
-    if (o.private !== undefined && o.private !== who.private)
-      print(
-        `port ${port} has a ${who.private ? "--private" : "shared"} dashboard: restarting it as it is (${o.private ? "--private" : "shared"} picks the mode only when nothing runs there)`,
-      );
-  }
-  const priv = who ? who.private : !!o.private;
-  const served = (priv && who?.repo) || repo;
-  const home = path.resolve(who?.home ?? kitchenHome());
-  if (priv && !isDir(served)) {
-    print(`the repo the dashboard serves is gone (${served}): nothing was stopped; start one with kitchen dashboard`);
-    return 1;
-  }
-  const node = [...(o.execArgv ?? process.execArgv), o.cli];
-  const env = { ...withoutSousChef(process.env), KITCHEN_HOME: home };
-  fs.mkdirSync(home, { recursive: true });
-  // This build's dashboard must load before the old one goes.
-  const can = spawnSync(process.execPath, [...node, "dashboard", "--check"], { encoding: "utf8", env, cwd: priv ? served : home, timeout: 60_000 });
-  if (can.status !== 0 || !(can.stdout ?? "").includes("dashboard ok")) {
-    const why = `${can.stderr ?? ""}${can.error?.message ?? ""}`.trim().split("\n").filter(Boolean).pop() || `exit ${can.status}`;
-    print(`this Kitchen build's dashboard doesn't start (${why}): nothing was stopped`);
-    return 1;
-  }
-  fs.mkdirSync(home, { recursive: true });
-  const log = path.join(home, "dashboard.log");
-  const fd = fs.openSync(log, "a");
-  if (who?.pid) {
-    try {
-      process.kill(who.pid, "SIGTERM");
-    } catch (e) {
-      fs.closeSync(fd);
-      print(`could not stop the dashboard (pid ${who.pid}): ${(e as Error).message}`);
-      return 1;
-    }
-    if (!(await portFree(port, o.wait ?? 5000))) {
-      fs.closeSync(fd);
-      print(`the dashboard on port ${port} (pid ${who.pid}) didn't stop: stop it by hand, then kitchen dashboard`);
-      return 1;
-    }
-  }
-  const child = spawn(process.execPath, [...node, "dashboard", ...(priv ? ["--private", "--repo", served] : ["--list-only"]), "--port", String(port)], {
-    cwd: priv ? served : home,
-    detached: true,
-    stdio: ["ignore", fd, fd],
-    env,
-  });
-  child.unref();
-  fs.closeSync(fd);
-  for (const end = Date.now() + (o.wait ?? 5000); Date.now() < end; await new Promise((r) => setTimeout(r, 150)))
-    if ((await whoHolds(port))?.pid === child.pid) {
-      print(`${who ? "restarted" : "started"}: http://127.0.0.1:${port}/ (pid ${child.pid}, log ${log})`);
-      return 0;
-    }
-  print(`the dashboard didn't come up on port ${port}: see ${log}`);
-  return 1;
 }
 
 /** `kitchen dashboard`: adds the repo to the list, then serves the list on `port`, or, when a Kitchen dashboard already

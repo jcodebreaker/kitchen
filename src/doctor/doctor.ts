@@ -36,6 +36,9 @@ export type Report = { rows: Row[] };
 
 const doctorDir = (repo: string) => path.join(kitchenDir(repo), "doctor");
 const lastLine = (s: string) => s.trim().split("\n").at(-1)?.slice(0, 160) ?? "";
+/** A failed command's row detail: the command, its exit, and its output's last line. */
+const exitDetail = (cmd: string, x: { exit: number | null; all: string }) =>
+  `\`${cmd}\` exit ${x.exit ?? "timeout"}${lastLine(x.all) ? `: ${lastLine(x.all)}` : ""}`;
 /** The lines said before the app's steps run (ADR 0033 §3): what they may touch. */
 export const APP_WARNING =
   "this starts your app with your shell's environment: if it migrates or seeds on start, it touches whatever DATABASE_URL/env points at";
@@ -66,7 +69,7 @@ export async function requiresRows(repo: string, cfg: Config, log?: string, ctl?
         : {
             what: `requires ${r.name}`,
             state: "failing",
-            detail: `\`${r.check}\` exit ${x.exit ?? "timeout"}${lastLine(x.all) ? `: ${lastLine(x.all)}` : ""}`,
+            detail: exitDetail(r.check, x),
             fix: r.fix || `make \`${r.check}\` pass`,
           },
     );
@@ -184,7 +187,7 @@ export async function appRows(repo: string, cfg: Config, log: string, o: { reset
           {
             what: "reset",
             state: "failing",
-            detail: `\`${a.reset}\` exit ${r.exit ?? "timeout"}${lastLine(r.all) ? `: ${lastLine(r.all)}` : ""}`,
+            detail: exitDetail(a.reset, r),
             fix: "run app.reset in a fresh checkout and fix what it says",
           },
           notTried("start", "the reset failed"),

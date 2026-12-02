@@ -42,12 +42,6 @@ const optText = (b: Body, k: "title" | "text") => {
   if (typeof v !== "string" || v.length > MAX_MESSAGE) throw new BadRequest(`${k}: a string of at most ${MAX_MESSAGE} characters`);
   return v;
 };
-type Collector = (repo: string, out: Out) => Promise<number> | number;
-let collector: Collector | null = null;
-/** Tests: what Collect starts, instead of a real detached `kitchen collect`. null: the real one. */
-export const setCollector = (f: Collector | null) => {
-  collector = f;
-};
 const CLI = path.resolve(import.meta.dirname, "..", `cli${path.extname(import.meta.filename)}`);
 
 let starter: Starter | null = null;
@@ -142,7 +136,7 @@ export const ACTIONS: Record<string, (repo: string, b: Body, out: Out) => Promis
       out("a collect is already running");
       return 0;
     }
-    return (collector ?? ((r, o) => detachCollect(r, CLI, o)))(repo, out);
+    return detachCollect(repo, CLI, out);
   },
   /** Run selected / Run this: `kitchen inbox run`, highest priority first. */
   "inbox-run": async (repo, b, out) => {

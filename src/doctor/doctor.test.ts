@@ -18,6 +18,7 @@ import { processStart } from "../lock.ts";
 import { appDown, appUp, doctorAppFile } from "../qa/app.ts";
 import type { Probe } from "../qa/browser.ts";
 import { jsonOut, scenario, whoami } from "../qa/scenario.ts";
+import { runDir, runEvidence, runWorktree } from "../verify/paths.ts";
 import { appRows, browserRow, doctorLines, doctorReport, lanesRow, requiresRefusal } from "./doctor.ts";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "kitchen-doctor-"));
@@ -278,6 +279,21 @@ test("qa scenario and whoami: the state's JSON and who QA is, saved as evidence;
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, "whoami-cy.json"), "utf8")), { identity: { user: "cy" }, asked: { via: "command", as: "cy" } });
   await assert.rejects(whoami(root, id, { headers: ["X-Member: cy"] }, out, cmd), /a command: --header is for a path whoami/);
   await appDown(root, id);
+});
+
+test("qa scenario on a verify run whose checkout is gone: a failure whose log says so, never a hang", async () => {
+  const run = "sweep-20260101-000000";
+  fs.mkdirSync(runEvidence(root, run), { recursive: true });
+  fs.writeFileSync(path.join(runDir(root, run), "run.json"), JSON.stringify({ url: "http://127.0.0.1:9" }));
+  try {
+    assert.equal(await scenario(root, run, "offer-pending", out), 1);
+    assert.match(lines.at(-1) ?? "", /offer-pending failed/);
+    const log = fs.readFileSync(path.join(runEvidence(root, run), "scenario-offer-pending.log"), "utf8");
+    assert.match(log, new RegExp(`no folder ${runWorktree(root, run)}`), log);
+    assert.equal(log.match(/\[exit /g)?.length, 1, log);
+  } finally {
+    fs.rmSync(runDir(root, run), { recursive: true, force: true });
+  }
 });
 
 test("qa up: its own detached stack (no live pid, a compose project) still answering is reused, never refused or taken down", async () => {

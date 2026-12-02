@@ -51,12 +51,6 @@ function unjudged(stored: string, now: string): boolean {
 }
 
 /**
- * True while the process that `o` names is still the same process. ADR 0030: a start stored by an earlier Kitchen (in
- * its caller's locale and time zone, before starts were read in C and UTC) is the same process if this caller reads
- * it the same way; if it can't be judged at all, a live pid running Kitchen or Claude is taken as its owner, so a live
- * run is never taken over (its lanes would double).
- */
-/**
  * ADR 0030: positively the process `o` names, as anything that kills it needs: its stored start matches, read in C and
  * UTC or in the caller's own locale. Never on a bare pid, and never on ownerAlive's benefit of the doubt.
  */
@@ -68,6 +62,12 @@ export function sameProcess(o: Owner, env: NodeJS.ProcessEnv = process.env): boo
 /** ADR 0030: the line when a kill is held back because the pid can't be confirmed as `what` (ownerAlive's doubt). */
 export const unconfirmed = (pid: number, what: string) => `can't confirm pid ${pid} is ${what}: stop it yourself (kill ${pid})`;
 
+/**
+ * True while the process that `o` names is still the same process. ADR 0030: a start stored by an earlier Kitchen (in
+ * its caller's locale and time zone, before starts were read in C and UTC) is the same process if this caller reads
+ * it the same way; if it can't be judged at all, a live pid running Kitchen or Claude is taken as its owner, so a live
+ * run is never taken over (its lanes would double).
+ */
 export function ownerAlive(o: Owner, startOf: (pid: number) => string | null = processStart, env: NodeJS.ProcessEnv = process.env): boolean {
   const now = startOf(o.pid);
   if (now === null) return false;
@@ -92,11 +92,20 @@ function readOwner(file: string): { raw: string; owner: Owner | null } | null {
   }
 }
 
-/**
- * ADR 0030: the lock without waiting. Taken and `release` returned, or the live owner that holds it. The lock appears
- * whole (written to a temp file, then linked into place), so an empty or unreadable lock is never one being written:
- * like a lock whose owner is gone (a dead pid, or a reused one), it is taken over.
- */
+/** Moves a stale lock (read as `raw`) out of the way. */
+function takeOver(file: string, raw: string): void {
+  const tmp = `${file}.stale-${process.pid}-${Date.now()}`;
+  try {
+    fs.renameSync(file, tmp);
+    // If someone else replaced the stale lock between our read and the rename, put theirs back.
+    if (readOwner(tmp)?.raw !== raw)
+      try {
+        fs.linkSync(tmp, file);
+      } catch {}
+    fs.rmSync(tmp, { force: true });
+  } catch {}
+}
+
 /** link() errors of a file system without hard links. */
 const NO_LINK = ["EPERM", "ENOTSUP", "ENOSYS", "EXDEV", "EOPNOTSUPP"];
 /** How long an empty lock may be one another process is writing. */
@@ -129,6 +138,11 @@ function writeExclusive(file: string, text: string): boolean {
 /** ADR 0030: the link() tryFileLock uses; a seam for a file system without hard links. */
 export const lockFs = { link: (a: string, b: string) => fs.linkSync(a, b) };
 
+/**
+ * ADR 0030: the lock without waiting. Taken and `release` returned, or the live owner that holds it. The lock appears
+ * whole (written to a temp file, then linked into place), so an empty or unreadable lock is never one being written:
+ * like a lock whose owner is gone (a dead pid, or a reused one), it is taken over.
+ */
 export function tryFileLock(file: string): { release: () => void } | { heldBy: Owner } {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const me = JSON.stringify(self());
@@ -155,15 +169,7 @@ export function tryFileLock(file: string): { release: () => void } | { heldBy: O
       if (cur.owner && ownerAlive(cur.owner)) return { heldBy: cur.owner };
       // Empty or unreadable: being written only if it is that young; else garbage, taken over.
       if (!cur.owner && Date.now() - mtimeOf(file) < WRITING_MS) return { heldBy: { pid: 0, start: null } };
-      const tmp = `${file}.stale-${process.pid}-${Date.now()}`;
-      try {
-        fs.renameSync(file, tmp);
-        if (readOwner(tmp)?.raw !== cur.raw)
-          try {
-            fs.linkSync(tmp, file);
-          } catch {}
-        fs.rmSync(tmp, { force: true });
-      } catch {}
+      takeOver(file, cur.raw);
     }
     const last = readOwner(file)?.owner;
     return { heldBy: last ?? { pid: 0, start: null } };
@@ -196,17 +202,7 @@ export async function withFileLock<T>(file: string, fn: () => Promise<T>, o: { t
       if (!cur.owner && !emptySince) emptySince = Date.now();
       const stale = cur.owner ? !ownerAlive(cur.owner) : emptySince < Date.now() - 2000;
       if (stale) {
-        const tmp = `${file}.stale-${process.pid}-${Date.now()}`;
-        try {
-          fs.renameSync(file, tmp);
-          // If someone else replaced the stale lock between our read and the rename, put theirs back.
-          if (readOwner(tmp)?.raw !== cur.raw) {
-            try {
-              fs.linkSync(tmp, file);
-            } catch {}
-          }
-          fs.rmSync(tmp, { force: true });
-        } catch {}
+        takeOver(file, cur.raw);
         emptySince = 0;
         continue;
       }

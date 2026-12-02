@@ -7,7 +7,19 @@ import { type Config, loadConfig, targetOf } from "../config.ts";
 import { testedLine, versionsLine } from "../engine/checked.ts";
 import { type Failure, failureOf } from "../engine/diagnose.ts";
 import { checkFindingKey, criteriaOf, qaDir, readQa } from "../engine/lanes.ts";
-import { type AgentRunRef, CATCH_UP_LIMIT, isActive, isCheck, type Job, type Lane, prOpen, STAGES, type Stage } from "../engine/machine.ts";
+import {
+  type AgentRunRef,
+  BY_YOU_STOPPED,
+  CATCH_UP_LIMIT,
+  isActive,
+  isCheck,
+  type Job,
+  type Lane,
+  pausedByYou,
+  prOpen,
+  STAGES,
+  type Stage,
+} from "../engine/machine.ts";
 import { deliveryOf, type Message, readMessages } from "../engine/messages.ts";
 import { readNotes } from "../engine/notes.ts";
 import { findJob, jobDirOf, listJobs } from "../engine/store.ts";
@@ -15,7 +27,8 @@ import { listItems, listProposals } from "../inbox/store.ts";
 import { type LedgerLine, readLedger } from "../ledger/append.ts";
 import { askOf } from "../sous-chef/notify.ts";
 import { activityOf, type Ev } from "./activity.ts";
-import { AGENT_NAMES, agentOf, type Crit, critOf, liveStreams, questionOf, STAGE_NAMES, type StreamRow, stateOf, streamRows } from "./data.ts";
+import { type Crit, critOf, liveStreams, questionOf, type StreamRow, streamRows } from "./card.ts";
+import { AGENT_NAMES, agentOf, STAGE_NAMES, stateOf } from "./stages.ts";
 
 export type Seg = {
   stage: Stage;
@@ -144,6 +157,15 @@ export function ticketText(dir: string): string {
 const often = (every?: string) => (every === "day" ? "daily" : every === "hour" ? "hourly" : `every ${every ?? "tick"}`);
 
 const EVENTS_PER_SEG = 160;
+/** A session's role and model, as a row says it: "builder · sonnet". */
+const roleModel = (r: AgentRunRef) => `${r.role}${r.model ? ` · ${r.model}` : ""}`;
+/** Puts `ev` among `evs` by time: before the first line after it. */
+function insertByTime(evs: (Ev | MsgEv)[], ev: MsgEv): void {
+  const i = evs.findIndex((e) => !!e.at && e.at > ev.at);
+  evs.splice(i < 0 ? evs.length : i, 0, ev);
+}
+/** The step something said at `at` belongs to: the last one started by then, else the first. */
+const segAt = (tl: Seg[], at: string): Seg | undefined => [...tl].reverse().find((s) => s.start <= at) ?? tl[0];
 /** A move that sends a job back: to a person (intake asking its question is not a failure), or to an earlier lane. */
 const sentBack = (from: Stage, to: string) =>
   to === "needs-human" ||
@@ -188,7 +210,7 @@ function runOf(dir: string, j: Job, r: AgentRunRef, roots: string[]): Run {
   return {
     key: r.key,
     nm: AGENT_NAMES[lane] ?? r.role,
-    who: `${r.role}${r.model ? ` · ${r.model}` : ""}`,
+    who: roleModel(r),
     st: working ? "run" : !r.end ? "stopped" : r.ok === false ? "bad" : "ok",
     start: r.at,
     end: r.end ?? null,
@@ -212,8 +234,7 @@ function streamStep(repo: string, x: StreamRow, all: Job[]): StreamStep {
     if (!run) continue;
     const status = msgStatus(m, k, nm);
     run.you.push({ t: m.text, status });
-    const i = run.evs.findIndex((e) => !!e.at && e.at > m.at);
-    run.evs.splice(i < 0 ? run.evs.length : i, 0, { c: "you", t: m.text, at: m.at, kind: m.kind, status, sent: m.status === "sent", to: m.to });
+    insertByTime(run.evs, { c: "you", t: m.text, at: m.at, kind: m.kind, status, sent: m.status === "sent", to: m.to });
   }
   return { ...x, runs };
 }
@@ -246,7 +267,7 @@ export async function detail(repo: string, ref: string): Promise<Detail> {
     const sessions = runs.map((r) => runOf(dir, j, r, roots));
     const evs = sessions.length ? [] : liveStreams(dir, m).flatMap((f) => activityOf(f.file, roots));
     const waited = stage === "needs-human" || stage === "needs-info" || stage === "paused" || stage === "ready";
-    const who = waited ? "you" : [...new Set(runs.map((r) => `${r.role}${r.model ? ` · ${r.model}` : ""}`))].join(", ");
+    const who = waited ? "you" : [...new Set(runs.map(roleModel))].join(", ");
     const bad = to !== null && !catchUp && sentBack(stage, to);
     const reason = typeof l?.detail?.reason === "string" ? l.detail.reason : "";
     const readyEnded = stage === "ready" && to ? readyEnd(to, j, target) : null;
@@ -308,7 +329,8 @@ export async function detail(repo: string, ref: string): Promise<Detail> {
       });
     } else if (state === "paused") {
       last.st = "paused";
-      last.sum = j.pausedReason?.includes("stopped") ? "Stopped by you" : "Paused by you";
+      // The card's rule: "by you" only for a pause the person made; stopped only on the exact stop reason.
+      last.sum = pausedByYou(j) ? (j.pausedReason === BY_YOU_STOPPED ? "Stopped by you" : "Paused by you") : "Paused";
     } else if (state === "rejected") last.st = "skip";
     // ADR 0029 §3: a job waiting for its lane says why on the panel from the card's line (data.json `waiting`).
   }
@@ -326,16 +348,14 @@ export async function detail(repo: string, ref: string): Promise<Detail> {
       ...(m.to ? { to: m.to } : {}),
     };
     if (run) run.you.push({ t: m.text, status: ev.status });
-    const seg = run ? null : ([...tl].reverse().find((s) => s.start <= m.at) ?? tl[0]);
-    const evs = run?.evs ?? seg?.evs;
+    const evs = run?.evs ?? segAt(tl, m.at)?.evs;
     if (!evs) continue;
-    const i = evs.findIndex((e) => !!e.at && e.at > m.at);
-    evs.splice(i < 0 ? evs.length : i, 0, ev);
+    insertByTime(evs, ev);
   }
   // ADR 0046: Sous-chef's notes, on the step they were written in, by time (its open question stands out).
   const asking = askOf(dir);
   for (const n of readNotes(dir)) {
-    const seg = [...tl].reverse().find((s) => s.start <= n.at) ?? tl[0];
+    const seg = segAt(tl, n.at);
     if (!seg) continue;
     const ev: MsgEv = {
       c: "note",
@@ -345,8 +365,7 @@ export async function detail(repo: string, ref: string): Promise<Detail> {
       ...(n.ask ? { ask: true as const } : {}),
       ...(asking?.id === n.id ? { open: true as const } : {}),
     };
-    const i = seg.evs.findIndex((e) => !!e.at && e.at > n.at);
-    seg.evs.splice(i < 0 ? seg.evs.length : i, 0, ev);
+    insertByTime(seg.evs, ev);
   }
   // ADR 0022: the first line says where the job came from.
   tl[0]?.evs.unshift({

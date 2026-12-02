@@ -79,6 +79,16 @@ export async function revParse(dir: string, rev: string): Promise<string | null>
 
 export const branchExists = async (dir: string, name: string) => (await revParse(dir, `refs/heads/${name}`)) !== null;
 
+/** The files a merge in progress in `dir` left conflicted. */
+export async function unmergedFiles(dir: string): Promise<string[]> {
+  return (await git(dir, ["diff", "--name-only", "--diff-filter=U"], { allowFail: true })).stdout.split("\n").filter(Boolean);
+}
+
+/** Abort the merge in progress in `dir`, when there is one. */
+export async function abortMerge(dir: string): Promise<void> {
+  if (await revParse(dir, "MERGE_HEAD")) await git(dir, ["merge", "--abort"], { allowFail: true });
+}
+
 /** ADR 0042: who Kitchen's commits are by when git knows no one in that checkout, so a commit never fails. */
 export const KITCHEN_FALLBACK = ["-c", "user.name=Kitchen", "-c", "user.email=kitchen@localhost"];
 

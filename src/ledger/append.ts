@@ -74,17 +74,3 @@ export function readLedger(repo: string): LedgerLine[] {
   const f = ledgerFile(repo);
   return fs.existsSync(f) ? dedupe(fs.readFileSync(f, "utf8")) : [];
 }
-
-/** Raw line count per key (> 1 means a step re-ran and readers de-duplicate it). */
-export function rawKeyCounts(repo: string): Map<string, number> {
-  const f = ledgerFile(repo);
-  const m = new Map<string, number>();
-  if (!fs.existsSync(f)) return m;
-  for (const raw of fs.readFileSync(f, "utf8").split("\n")) {
-    try {
-      const k = (JSON.parse(raw) as LedgerLine).key;
-      if (k) m.set(k, (m.get(k) ?? 0) + 1);
-    } catch {}
-  }
-  return m;
-}

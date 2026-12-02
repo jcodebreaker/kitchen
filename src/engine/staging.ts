@@ -16,7 +16,7 @@ import { type AppForCheck, type OnCheck, prepareOf, runChecks } from "../checks/
 import { type Config, checksFor, neverMerges, protectedTarget, targetOf } from "../config.ts";
 import { withFileLock } from "../lock.ts";
 import { composeProject, startApp, stopApp } from "../qa/app.ts";
-import { branchExists, commitArgs, git, gitOut, revParse, worktrees } from "./git.ts";
+import { abortMerge, branchExists, commitArgs, git, gitOut, revParse, unmergedFiles, worktrees } from "./git.ts";
 import type { Job } from "./machine.ts";
 import { kitchenDir, kitchenMoves } from "./store.ts";
 
@@ -135,20 +135,19 @@ export async function catchUpWithTarget(repo: string, cfg: Config, wt: string, j
   const target = targetOf(cfg, job);
   const tip = await targetTip(repo, cfg, target);
   if (!tip) return null;
-  const unmerged = async () => (await git(wt, ["diff", "--name-only", "--diff-filter=U"], { allowFail: true })).stdout.split("\n").filter(Boolean);
   // A merge already in progress (an earlier start of this round): the builder concludes that one.
   const pending = await revParse(wt, "MERGE_HEAD");
-  if (pending) return { tip: pending, merged: "conflict", conflicts: await unmerged() };
+  if (pending) return { tip: pending, merged: "conflict", conflicts: await unmergedFiles(wt) };
   if ((await git(wt, ["merge-base", "--is-ancestor", tip, "HEAD"], { allowFail: true })).code === 0) return { tip, merged: "already", conflicts: [] };
   const as = await commitArgs(wt);
   const m = await kitchenMoves(repo, job.branch, () =>
     git(wt, [...as, "merge", "--no-ff", "--no-edit", "-m", `Merge ${target} into ${job.branch}`, tip], { allowFail: true }),
   );
   if (!m.code) return { tip, merged: "clean", conflicts: [] };
-  const conflicts = await unmerged();
+  const conflicts = await unmergedFiles(wt);
   if (!conflicts.length) {
     // Not a conflict (e.g. an untracked file in the way): leave the worktree as it was.
-    if (await revParse(wt, "MERGE_HEAD")) await git(wt, ["merge", "--abort"], { allowFail: true });
+    await abortMerge(wt);
     // ADR 0037: a session cut off (the API lost) left changes git won't merge over. They stay, unmerged; the merge
     // check brings the target in later.
     if ((await git(wt, ["status", "--porcelain"], { allowFail: true })).stdout.trim()) return { tip, merged: "skipped", conflicts: [] };
@@ -207,7 +206,7 @@ async function trialMerge(
   await git(repo, ["worktree", "add", "-q", "--detach", wt, onto]);
   const m = await git(wt, [...(await commitArgs(wt)), "merge", "--no-ff", "--no-edit", "-m", `Merge ${job.branch}: ${job.title}`, head], { allowFail: true });
   if (m.code) {
-    const conflicts = (await git(wt, ["diff", "--name-only", "--diff-filter=U"], { allowFail: true })).stdout.split("\n").filter(Boolean);
+    const conflicts = await unmergedFiles(wt);
     await git(wt, ["merge", "--abort"], { allowFail: true });
     return {
       ok: false,
