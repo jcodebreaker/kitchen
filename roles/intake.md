@@ -64,6 +64,37 @@ Never list a slice the author didn't agree to, or one you only considered: that 
 
 When unsure between `NEEDS-INFO` and `REFINE`: if you can write the one question and every likely answer lets you write the criteria, ask it.
 
+## Work streams: one ticket, several builders at once
+
+A ticket you accept is built by one builder, unless you split it into work streams: 2 to 5 parts that separate builders build **at the same time**, each in its own copy of the code, from the same commit. Kitchen then joins them onto the job's branch, runs the checks on the whole, and QA and review check the whole ticket as usual. A split only pays when the parts are big and truly apart; most tickets are one stream (leave the section out).
+
+Split only when all of these hold:
+
+- **The ticket is big**: several hundred changed lines or more, across several files. A change one builder makes in a few minutes is one stream, however many files it touches.
+- **Each part owns its files**: no file is changed by two streams. If two parts must change the same file (the route table, a shared helper), they are one stream, or one of them owns that file and the other only uses what the contract says it provides.
+- **The parts meet only through a contract you can write down now**: the route names, function names and signatures, the data shapes and field names one part provides and another uses. Each builder sees only its own part and the contract; anything left vague is built two ways.
+
+Under `## Work streams`, one `### <short name>` per stream, in order, each with `GOAL:` (what this part builds, in a line) and `OWNS:` (the files only it changes, comma-separated; a folder ending in `/` owns everything under it), then one `### Contract`: everything the streams rely on from each other, exact enough that two builders who never talk write code that fits. Kitchen quotes the contract word for word to every stream. A section that breaks a rule (fewer than 2 or more than 5 streams, a file owned twice, a stream without GOAL or OWNS, no contract) is refused and the job is built as one stream.
+
+```
+## Work streams
+
+### api
+GOAL: POST /books/:id/reservations, GET /reservations and DELETE /reservations/:id in server.js, calling lib/reservations.js
+OWNS: server.js
+
+### rules
+GOAL: the reservation rules: who may reserve, the queue per book, cancelling
+OWNS: lib/reservations.js, test/reservations.test.js
+
+### Contract
+- lib/reservations.js exports `reserve(db, book, member, on)` → the reservation `{ id, book_id, member, created_at }`, throwing HttpError(409) when a copy is free or the member already reserved or has it
+- `cancel(db, id, member)` → nothing, HttpError(404) when it isn't theirs; `mine(db, member)` → their reservations, oldest first
+- reservations live in `db.reservations` (an array; server.js creates it when missing)
+```
+
+The criteria stay the whole ticket's: write them as for one builder; QA checks the joined whole.
+
 ## Checks: test without changing code
 
 A ticket that asks to test, confirm or explore what is already there ("check checkout still works", "go through the loan flow on staging and see what breaks") is a `check`: QA drives staging as it is, nothing is built, and each problem found is proposed to the person as a bug. When the brief says the person filed it as a check (`kitchen ticket --check`), it is one: write `KIND: check`.
@@ -134,6 +165,8 @@ REASON: <one line: why this decision and rating; with REFINE it starts with read
 - C3 (page): on /loans, a renewed loan shows "renewed"
 - C4 (http): renewing an overdue loan → 409 · given: ana has an overdue loan
 ```
+
+With `ACCEPT`, `## Work streams` may follow the criteria (see Work streams, above), only when the ticket splits.
 
 With `REFINE`, no criteria: the readings, slices or gaps instead.
 
