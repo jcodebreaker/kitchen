@@ -1,11 +1,12 @@
-// ADR 0046 §6: reaching the person. When a job goes to needs-human or needs-info, or Sous-chef asks a question, Kitchen
+// ADR 0046 §6: reaching the person. When a job goes to needs-human or needs-info, is held at Ready for them (heldFor), or
+// Sous-chef asks a question, Kitchen
 // code (not Sous-chef) sends a desktop notification: `osascript` on macOS, `notify-send` on Linux when it is there,
 // otherwise nothing. Only that job waits; one reminder follows after 30 minutes if the same wait is still unanswered.
 // Each job keeps what it was told about in .kitchen/jobs/<id>/notify.json: the wait's key, when, and the reminder.
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { type Job, WAITING } from "../engine/machine.ts";
+import { heldFor, type Job, WAITING } from "../engine/machine.ts";
 import { readMessages } from "../engine/messages.ts";
 import { openAsk, readNotes } from "../engine/notes.ts";
 import { numOf } from "../engine/refine.ts";
@@ -25,17 +26,19 @@ export function readTold(jobDir: string): Told | null {
   }
 }
 
+/** A job as far as its wait on the person goes. */
+export type Waiting = Pick<Job, "id" | "stage" | "moves" | "pausedReason" | "title" | "held" | "merged" | "mergeWait">;
+
 /**
  * Pure: what the job waits on the person for now, as a key that changes with each new wait (a move, a new question),
  * with the words to say; null when it waits on nothing. Sous-chef's open question first: it is the newest ask.
  */
-export function waitOf(
-  j: Pick<Job, "id" | "stage" | "moves" | "pausedReason" | "title">,
-  ask: { id: string; what: string } | null,
-): { key: string; text: string } | null {
+export function waitOf(j: Waiting, ask: { id: string; what: string } | null): { key: string; text: string } | null {
   if (ask) return { key: `ask:${ask.id}`, text: ask.what };
   if (j.stage === "needs-human" || j.stage === "needs-info")
     return { key: `${j.stage}:m${j.moves}`, text: j.pausedReason ?? (j.stage === "needs-info" ? "intake has a question" : "it needs you") };
+  const held = heldFor(j);
+  if (held) return { key: `held:m${j.moves}:${held}`, text: `waits at Ready: ${held}` };
   return null;
 }
 
@@ -92,7 +95,7 @@ export function askOf(jobDir: string) {
 }
 
 /** A new wait on the person: tell them now, and remember it for the reminder. Best effort: never fails its caller. */
-export function tellPerson(repo: string, j: Pick<Job, "id" | "stage" | "moves" | "pausedReason" | "title">, now = new Date()): void {
+export function tellPerson(repo: string, j: Waiting, now = new Date()): void {
   try {
     const dir = jobDirOf(repo, j.id);
     const w = waitOf(j, askOf(dir));
@@ -106,7 +109,7 @@ export function tellPerson(repo: string, j: Pick<Job, "id" | "stage" | "moves" |
 export function remind(repo: string, now = Date.now()): string[] {
   const said: string[] = [];
   for (const j of listJobs(repo)) {
-    if (j.archived || (!WAITING.includes(j.stage) && !fs.existsSync(path.join(jobDirOf(repo, j.id), "notes.jsonl")))) continue;
+    if (j.archived || (!WAITING.includes(j.stage) && !heldFor(j) && !fs.existsSync(path.join(jobDirOf(repo, j.id), "notes.jsonl")))) continue;
     const dir = jobDirOf(repo, j.id);
     const told = readTold(dir);
     const w = waitOf(j, askOf(dir));

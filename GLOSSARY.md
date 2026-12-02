@@ -65,7 +65,7 @@ The person's always-on teammate for every repo on their dashboard (`kitchen sous
 _Avoid_: assistant bot, supervisor, helper
 
 **Event**:
-What Kitchen's code saw on a Job or a repo and hands Sous-chef as one message (`~/.kitchen/events.jsonl`): quiet, crashed, run-stopped, round, needs-human, needs-info, merged, or the person's answer.
+What Kitchen's code saw on a Job or a repo and hands Sous-chef as one message (`~/.kitchen/events.jsonl`): quiet, crashed, run-stopped, round, needs-human, needs-info, held, merged, or the person's answer.
 _Avoid_: alert, poll
 
 **Note**:

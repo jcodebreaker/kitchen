@@ -95,6 +95,13 @@ export type JobPr = { number: number; url: string; state?: "open" | "merged" | "
 /** ADR 0026 §4: Ready because its PR waits for a person on GitHub (staging.merge: pr). */
 export const prOpen = (j: Pick<Job, "stage" | "pr">) => j.stage === "ready" && j.pr?.state === "open";
 export const PR_OPEN_WORDS = "PR open · waiting for review";
+/**
+ * Why a Ready job waits on the person, or null: it passed and Kitchen stopped short of merging it (a large diff, high
+ * risk, a merge that failed, a feature the merge check saw fail, its PR open). Not a merge Kitchen tries again by
+ * itself (a busy port, `mergeWait`). Sous-chef and the desktop notification tell the person, as for needs-human.
+ */
+export const heldFor = (j: Pick<Job, "stage" | "held" | "merged" | "mergeWait">): string | null =>
+  j.stage === "ready" && j.held && !j.merged && !j.mergeWait ? j.held : null;
 /** ADR 0035: a job held at Ready because the merge check saw a feature fail; the person merges it or asks for changes. */
 export const MERGE_CHECK_SAW = "the merge check saw ";
 /** ADR 0043: with `qa.scope: ticket`, what the log and the Report say about the features a job touched. */

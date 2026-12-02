@@ -14,12 +14,12 @@ import { finalLine, LiveInput, runAgentSession } from "../agents/session.ts";
 import { DEFAULT_MODELS } from "../config.ts";
 import { readRepos } from "../dashboard/repos.ts";
 import { markRead } from "../engine/messages.ts";
-import { jobDirOf, writeAtomic } from "../engine/store.ts";
+import { findJob, jobDirOf, writeAtomic } from "../engine/store.ts";
 import { processStart, tryFileLock } from "../lock.ts";
 import { SCRUBBED } from "../run/orchestrator.ts";
 import { turnCost } from "../run/scheduler.ts";
 import { appendEvents, detect, type KitchenEvent, lastEvents, look, NOTHING_SEEN, openQuestions, type RepoLook, type Seen } from "./events.ts";
-import { remind } from "./notify.ts";
+import { remind, tellPerson } from "./notify.ts";
 import { bugsDir, logSaid, readBeat, type Spend, sousChefDir, sousChefStatus, spent, writeBeat } from "./status.ts";
 import { ANSI, PLAIN, render } from "./terminal.ts";
 
@@ -225,6 +225,11 @@ export async function sousChef(o: { model?: string; cli: string; tickMs?: number
       hand({ id: `e${++n}`, text: eventMessage(e) });
       // The person's answer to Sous-chef is handed over now: read, by Sous-chef.
       if (e.msg && e.job) await markRead(jobDirOf(e.repo, e.job), [e.msg], "sous-chef", "sous-chef").catch(() => {});
+      // A job held without a move (its PR opened, a hold from before this check) is told here; once per wait.
+      if (e.kind === "held" && e.job)
+        try {
+          tellPerson(e.repo, findJob(e.repo, e.job));
+        } catch {}
     }
     for (const r of rs)
       try {

@@ -13,7 +13,7 @@ import { appendLedger } from "../ledger/append.ts";
 import { processStart } from "../lock.ts";
 import { run, type Stopped, stoppedFile, withoutSousChef } from "../run/orchestrator.ts";
 import { wake } from "../run/wake.ts";
-import { detect, look, NOTHING_SEEN, QUIET_MS, STOPPED_COOLDOWN_MS } from "./events.ts";
+import { detect, look, NOTHING_SEEN, openQuestions, QUIET_MS, STOPPED_COOLDOWN_MS } from "./events.ts";
 import { REMIND_AFTER_MS, reminderDue, waitOf } from "./notify.ts";
 import { logSaid, NO_TURN_MS, sousChefStatus, spent, writeBeat } from "./status.ts";
 
@@ -310,6 +310,47 @@ test("moves: needs-human, needs-info, a round and a merge are said when they hap
   const s2 = detect(first.seen, [look(repo)]).seen;
   await updateJob(repo, id, (j) => ({ ...j, stage: "build", round: 3 }));
   assert.ok(detect(s2, [look(repo)]).events.some((x) => x.kind === "round" && /round 3/.test(x.text)));
+});
+
+test("held: a job that passed but waits at Ready for the person is said when held, again for a new hold, and is an open question", async () => {
+  const { repo, id } = await fixture("review");
+  const first = detect(NOTHING_SEEN, [look(repo)], new Date(), true);
+  await updateJob(repo, id, (j) => ({ ...j, stage: "ready", held: "530 changed lines, over 400: a person reviews a change this big" }));
+  const d1 = detect(first.seen, [look(repo)]);
+  const e = d1.events.filter((x) => x.kind !== "run-stopped");
+  assert.deepEqual(
+    e.map((x) => x.kind),
+    ["held"],
+  );
+  assert.match(e[0].text, /530 changed lines/);
+  assert.deepEqual(
+    detect(d1.seen, [look(repo)]).events.filter((x) => x.kind === "held"),
+    [],
+    "said once",
+  );
+  // The person clicks Merge; it fails and stays at Ready with a new reason: a new wait.
+  await updateJob(repo, id, (j) => ({ ...j, held: "not merged: there is no staging branch (kitchen init creates it)" }));
+  const d2 = detect(d1.seen, [look(repo)]);
+  assert.ok(d2.events.some((x) => x.kind === "held" && /no staging branch/.test(x.text)));
+  assert.ok(openQuestions([look(repo)]).some((l) => /held at Ready: not merged: there is no staging branch/.test(l)));
+  // A hold seen by a Sous-chef from before this event (no `held` in what it saw) is said on its next look.
+  const { held: _, ...old } = d2.seen.jobs[`${repo}|${id}`];
+  assert.ok(detect({ ...d2.seen, jobs: { ...d2.seen.jobs, [`${repo}|${id}`]: old } }, [look(repo)]).events.some((x) => x.kind === "held"));
+  // Merged, or a hold Kitchen retries by itself (a busy port), waits on no one.
+  await updateJob(repo, id, (j) => ({ ...j, mergeWait: { why: "port 3000 in use", at: new Date().toISOString() } }));
+  assert.equal(look(repo).jobs[0].held, undefined);
+  assert.deepEqual(openQuestions([look(repo)]), []);
+});
+
+test("held: the desktop wait and its reminder cover a job held at Ready, not a plain Ready or a merged one", () => {
+  const j = { id: "003-x", title: "x", stage: "ready" as const, moves: 4, held: "not merged: there is no staging branch (kitchen init creates it)" };
+  const w = waitOf(j, null);
+  assert.equal(w?.key, `held:m4:${j.held}`);
+  assert.match(w?.text ?? "", /^waits at Ready: not merged: there is no staging branch/);
+  assert.equal(waitOf({ ...j, held: undefined }, null), null, "a Ready job not held (merging on its own)");
+  assert.equal(waitOf({ ...j, merged: { at: "t" } as never }, null), null, "merged");
+  assert.equal(waitOf({ ...j, mergeWait: { why: "port", at: "t" } }, null), null, "Kitchen tries again by itself");
+  assert.notEqual(waitOf({ ...j, held: "530 changed lines" }, null)?.key, w?.key, "a new reason is a new wait");
 });
 
 test("the reminder: once, 30 minutes after the person was told, while the same wait is unanswered", () => {

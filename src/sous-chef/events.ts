@@ -6,12 +6,13 @@
 // - crashed: a lane's process ended without a result (and nothing finished its lane);
 // - run-stopped: no `kitchen run` lives while jobs could still move (a lost API, crashes in a row, a run never started);
 // - round: a job went back to build; needs-human; needs-info (intake wants answers); merged;
+// - held: a job passed and waits at Ready for the person (a large diff, a merge that failed, its PR open: heldFor);
 // - answer: the person answered on the dashboard (to Sous-chef, or a job that waited on them).
 import fs from "node:fs";
 import path from "node:path";
 import { finalLine } from "../agents/session.ts";
 import { loadConfig, targetOf } from "../config.ts";
-import type { Job, Lane } from "../engine/machine.ts";
+import { heldFor, type Job, type Lane } from "../engine/machine.ts";
 import { readMessages, SOUS_CHEF } from "../engine/messages.ts";
 import { planWave } from "../engine/plan.ts";
 import { numOf } from "../engine/refine.ts";
@@ -24,7 +25,7 @@ import { eventsFile } from "./status.ts";
 /** A lane with no new activity line for this long, while its process lives, is quiet. */
 export const QUIET_MS = 10 * 60_000;
 
-export const EVENT_KINDS = ["quiet", "crashed", "run-stopped", "round", "needs-human", "needs-info", "merged", "answer"] as const;
+export const EVENT_KINDS = ["quiet", "crashed", "run-stopped", "round", "needs-human", "needs-info", "held", "merged", "answer"] as const;
 export type EventKind = (typeof EVENT_KINDS)[number];
 /** `job`: the job whose lane it is (a work stream's own id, `<id>.s<n>`, for restart); `parent`: a stream's job. */
 export type KitchenEvent = { at: string; repo: string; job?: string; parent?: string; kind: EventKind; lane?: Lane; key?: string; text: string; msg?: string };
@@ -101,6 +102,8 @@ export type JobLook = Pick<Job, "id" | "title" | "stage" | "round" | "roundLimit
   stream?: { parent: string; title: string; n: number; name: string };
   merged: boolean;
   reason?: string;
+  /** Why it waits at Ready for the person (heldFor). */
+  held?: string;
   lane: LaneHealth | null;
   /** The person's answers: to Sous-chef and not handed to it yet, and every answer on the thread (by id). */
   toSousChef: { id: string; text: string; at: string }[];
@@ -157,6 +160,7 @@ export function look(repo: string, now = Date.now()): RepoLook {
         moves: j.moves,
         merged: !!j.merged,
         ...(j.pausedReason ? { reason: j.pausedReason } : {}),
+        ...(heldFor(j) ? { held: heldFor(j) as string } : {}),
         lane: health.get(j.id) ?? null,
         toSousChef: ms.filter((m) => m.to === SOUS_CHEF && m.status === "sent").map((m) => ({ id: m.id, text: m.text, at: m.at })),
         answers: ms.filter((m) => m.kind === "answer" && m.who !== "sous-chef" && m.to !== SOUS_CHEF).map((m) => m.id),
@@ -171,7 +175,7 @@ export function look(repo: string, now = Date.now()): RepoLook {
  * whether its queue was stopped; `said`: when run-stopped was last said for it, and the jobs as they were then.
  */
 export type Seen = {
-  jobs: Record<string, { stage: string; round: number; merged: boolean; answers: string[]; quiet?: string; crashed?: string }>;
+  jobs: Record<string, { stage: string; round: number; merged: boolean; answers: string[]; held?: string; quiet?: string; crashed?: string }>;
   stopped: Record<string, boolean>;
   said?: Record<string, { at: string; sig: string }>;
 };
@@ -214,12 +218,13 @@ export function detect(prev: Seen, looks: RepoLook[], now = new Date(), first = 
     for (const j of r.jobs) {
       const k = `${r.repo}|${j.id}`;
       const was = prev.jobs[k] ?? (firstHere ? undefined : { stage: "intake", round: 1, merged: false, answers: [] });
-      const s: Seen["jobs"][string] = { stage: j.stage, round: j.round, merged: j.merged, answers: j.answers };
+      const s: Seen["jobs"][string] = { stage: j.stage, round: j.round, merged: j.merged, answers: j.answers, ...(j.held ? { held: j.held } : {}) };
       // A stream's moves are its job's to say (it goes to the person, it joins); only its lane is news here.
       if (was && !j.stream) {
         if (j.stage !== was.stage && j.stage === "needs-human") say("needs-human", j, `needs the person: ${j.reason ?? "no reason given"}`);
         if (j.stage !== was.stage && j.stage === "needs-info")
           say("needs-info", j, `intake wants answers before it can be built: ${j.reason ?? "see its question"}`);
+        if (j.held && j.held !== was.held) say("held", j, `passed and waits at Ready for the person: ${j.held}`);
         if (j.round > was.round && j.stage === "build") say("round", j, `went back to build: round ${j.round} (limit ${j.roundLimit})`);
         if (j.merged && !was.merged) say("merged", j, "merged");
         for (const id of j.answers.filter((x) => !was.answers.includes(x)))
@@ -293,6 +298,7 @@ export function openQuestions(looks: RepoLook[]): string[] {
       const at = `${path.basename(r.repo)} · ${numOf(j.id)} "${j.title}"`;
       if (j.ask) return [`${at}: you asked the person: ${j.ask}`];
       if (j.stage === "needs-info" || j.stage === "needs-human") return [`${at}: ${j.stage}: ${j.reason ?? ""}`.trim()];
+      if (j.held) return [`${at}: held at Ready: ${j.held}`];
       return [];
     }),
   );

@@ -89,9 +89,10 @@ export async function moveJob(
   // ADR 0047: a job a stopped work stream sent to a person is back in Build: that stream builds again.
   if ((from as Stage) === "needs-human" && to === "build" && j.streams?.phase === "build")
     for (const k of streamsOf(repo, id).filter((x) => x.stage === "needs-human")) await moveJob(repo, k.id, "build", { who: o.who });
-  // ADR 0046 §6: the person hears of a job that waits on them from Kitchen itself, Sous-chef running or not.
+  // ADR 0046 §6: the person hears of a job that waits on them from Kitchen itself, Sous-chef running or not: one
+  // that needs them, or one held at Ready for them (tellPerson says nothing of a Ready job that isn't held).
   // A work stream (ADR 0047) is its parent's: the parent is what waits on the person.
-  if ((to === "needs-human" || to === "needs-info") && !j.stream) (await import("../sous-chef/notify.ts")).tellPerson(repo, j);
+  if ((to === "needs-human" || to === "needs-info" || to === "ready") && !j.stream) (await import("../sous-chef/notify.ts")).tellPerson(repo, j);
   return j;
 }
 const LEFT_LANES: readonly Stage[] = ["done", "rejected", "needs-human", "paused"];
