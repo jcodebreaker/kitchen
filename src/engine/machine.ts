@@ -409,6 +409,3 @@ export function move(j: Job, to: Stage, o: { reason?: string; now?: Date; catchU
   if (to === "done") delete n.catchUps;
   return n;
 }
-
-export const RISKS: readonly Risk[] = ["low", "medium", "high"];
-export const maxRisk = (a: Risk | null, b: Risk | null): Risk | null => (!a ? b : !b ? a : RISKS.indexOf(a) >= RISKS.indexOf(b) ? a : b);

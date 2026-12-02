@@ -99,9 +99,6 @@ export async function addMessage(
 /** Messages no lane agent has read yet, oldest first. ADR 0046: an answer to Sous-chef is Sous-chef's, never a lane's. */
 export const unreadMessages = (jobDir: string) => readMessages(jobDir).filter((m) => m.status === "sent" && m.to !== SOUS_CHEF);
 
-/** ADR 0046: the person's answers to Sous-chef that its host hasn't handed it yet, oldest first. */
-export const unreadForSousChef = (jobDir: string) => readMessages(jobDir).filter((m) => m.status === "sent" && m.to === SOUS_CHEF);
-
 /** ADR 0045: the unread messages sent to one lane session, oldest first. */
 export const unreadTo = (jobDir: string, key: string) => unreadMessages(jobDir).filter((m) => m.to === key);
 
