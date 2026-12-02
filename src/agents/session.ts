@@ -4,7 +4,11 @@
 // the group ends: SIGTERM, then SIGKILL. On close whatever is left of the group ends too, and so it does when Kitchen
 // itself is stopped (SIGTERM, SIGINT, SIGHUP: a closed terminal); then Kitchen re-raises the signal and exits too, so
 // Ctrl-C ends the whole command. Anything a lane agent started by hand (`npm run dev &`) goes with the group.
-import { spawn } from "node:child_process";
+// ADR 0045: a Claude lane takes live input (LiveInput): a result ends a turn, not the session; the grace starts once
+// its stdin closes.
+import { type ChildProcessByStdio, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import type { Readable, Writable } from "node:stream";
 import { type Owner, ownerAlive, sameProcess } from "../lock.ts";
 
 /**
@@ -52,6 +56,117 @@ export function finalLine(line: string): boolean {
 
 export type Session = { code: number; error?: string; pid?: number };
 
+/** ADR 0045: the thread as a live session sees it: its unread messages (as it reads them), and that it read one. */
+export type Mailbox = { unread(): { id: string; text: string }[]; read(id: string): unknown };
+
+/** Pure: the text of a user line claude replays (`--replay-user-messages`), with its uuid; null for any other line. */
+export function replayOf(line: string): { uuid?: string; text: string } | null {
+  try {
+    const e = JSON.parse(line) as { type?: unknown; isReplay?: unknown; uuid?: unknown; message?: { content?: unknown } };
+    if (e.type !== "user" || e.isReplay !== true) return null;
+    const c = e.message?.content;
+    const text =
+      typeof c === "string"
+        ? c
+        : Array.isArray(c)
+          ? c.map((b) => (b && typeof b === "object" && (b as { type?: unknown }).type === "text" ? String((b as { text?: unknown }).text ?? "") : "")).join("")
+          : null;
+    if (text === null) return null;
+    return { ...(typeof e.uuid === "string" ? { uuid: e.uuid } : {}), text };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * ADR 0045: the stdin of a Claude session that takes live input (`--input-format stream-json --replay-user-messages`).
+ * The brief is its first user message, and stdin stays open. Each unread message in its mailbox is written once; the
+ * session reads it after its current step and replays it on stdout, and then it is `read`. Done: a result arrived and
+ * nothing for it is unread (none left to write, none written and not yet replayed): stdin closes, and only then does
+ * the session's grace start. A message still unread at a result is written, and starts one more turn. An error result
+ * (a cap, a lost API) ends it whatever is unread: the next lane reads that.
+ */
+export class LiveInput {
+  private stdin: NodeJS.WritableStream | null = null;
+  /** Written and not yet replayed, by message id. */
+  private readonly sent = new Map<string, { uuid: string; text: string }>();
+  private readonly written = new Set<string>();
+  /** A result ended the last turn, and nothing was written since. */
+  private idle = false;
+  private readonly hooks: (() => void)[] = [];
+  closed = false;
+  private readonly first: string;
+  private readonly box: Mailbox;
+  constructor(first: string, box: Mailbox) {
+    this.first = first;
+    this.box = box;
+  }
+
+  /** Called once stdin is closed (done, an error result, or the session gone). */
+  whenClosed(f: () => void): void {
+    if (this.closed) f();
+    else this.hooks.push(f);
+  }
+
+  attach(stdin: NodeJS.WritableStream): void {
+    this.stdin = stdin;
+    stdin.on("error", () => this.close());
+    this.write(randomUUID(), this.first);
+  }
+
+  private write(uuid: string, text: string): boolean {
+    if (!this.stdin || this.closed) return false;
+    this.stdin.write(`${JSON.stringify({ type: "user", message: { role: "user", content: text }, parent_tool_use_id: null, session_id: "", uuid })}\n`);
+    return true;
+  }
+
+  /** Writes what is unread and not yet written (the thread changed, or a turn ended); closes stdin when done. */
+  deliver(): void {
+    if (this.closed || !this.stdin) return;
+    let fresh: { id: string; text: string }[] = [];
+    try {
+      fresh = this.box.unread().filter((m) => !this.written.has(m.id));
+    } catch {}
+    for (const m of fresh) {
+      const uuid = randomUUID();
+      if (!this.write(uuid, m.text)) return;
+      this.written.add(m.id);
+      this.sent.set(m.id, { uuid, text: m.text });
+      this.idle = false;
+    }
+    if (this.idle && !this.sent.size) this.close();
+  }
+
+  /** Each stdout line: a replay marks its message read; a result ends the turn. */
+  line(l: string): void {
+    const r = replayOf(l);
+    if (r) {
+      const byUuid = [...this.sent].find(([, s]) => s.uuid === r.uuid);
+      const hit = byUuid ?? [...this.sent].find(([, s]) => s.text.trim() === r.text.trim());
+      if (hit) {
+        this.sent.delete(hit[0]);
+        void Promise.resolve()
+          .then(() => this.box.read(hit[0]))
+          .catch(() => {});
+      }
+      return;
+    }
+    if (!finalLine(l)) return;
+    this.idle = true;
+    if (!finalOk(l)) this.close();
+    else this.deliver();
+  }
+
+  close(): void {
+    if (this.closed) return;
+    this.closed = true;
+    try {
+      this.stdin?.end();
+    } catch {}
+    for (const f of this.hooks.splice(0)) f();
+  }
+}
+
 export async function runAgentSession(
   argv: string[],
   o: {
@@ -67,10 +182,18 @@ export async function runAgentSession(
     graceMs?: number;
     /** End the group this long after the start, final line or not (a one-shot request). */
     timeoutMs?: number;
+    /** ADR 0045: live input on stdin (a Claude lane): its final line doesn't start the grace, its stdin closing does. */
+    live?: LiveInput;
   },
 ): Promise<Session> {
   const grace = o.graceMs ?? SESSION_GRACE_MS;
-  const child = spawn(argv[0], argv.slice(1), { cwd: o.cwd, env: o.env ?? process.env, stdio: ["ignore", "pipe", "pipe"], detached: true });
+  const live = o.live;
+  const child = spawn(argv[0], argv.slice(1), {
+    cwd: o.cwd,
+    env: o.env ?? process.env,
+    stdio: [live ? "pipe" : "ignore", "pipe", "pipe"],
+    detached: true,
+  }) as ChildProcessByStdio<Writable | null, Readable, Readable>;
   const group = (sig: NodeJS.Signals | 0) => {
     if (!child.pid) return false;
     try {
@@ -99,13 +222,19 @@ export async function runAgentSession(
   };
   const limit = o.timeoutMs ? setTimeout(end, o.timeoutMs) : undefined;
   if (child.pid) o.onStart?.(child.pid);
+  // ADR 0045: a live session ends when its stdin closes (done, or an error result): the grace starts then.
+  if (live && child.stdin) {
+    live.whenClosed(() => after(grace));
+    live.attach(child.stdin);
+  }
   let buf = "";
   const line = (l: string) => {
     o.onLine?.(l);
+    live?.line(l);
     if (finalLine(l)) {
       final = true;
       ok = finalOk(l);
-      after(grace);
+      if (!live) after(grace);
     }
   };
   child.stdout.on("data", (d: Buffer) => {
@@ -119,7 +248,10 @@ export async function runAgentSession(
   });
   child.stderr.on("data", (d: Buffer) => o.onStderr?.(d));
   // Exited (or crashed) while something it started still holds the pipes: the same grace, then the group.
-  child.on("exit", () => after(grace));
+  child.on("exit", () => {
+    live?.close();
+    after(grace);
+  });
   // Kitchen stopped: the group first, then Kitchen itself (the signal again, with the default handler).
   const stop = (sig: NodeJS.Signals) => {
     void end().then(() => {

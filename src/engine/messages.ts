@@ -1,9 +1,11 @@
 // A job's steering thread (ADR 0009, ADR 0016): .kitchen/jobs/<id>/messages.jsonl, one line per message a
 // person sent the job (a steer, an answer, a follow-up), written only by Kitchen's verbs.
 //
-// Every message is `sent` until a lane agent gets it, then `read` by that lane, `via: "next-role"`: the
-// orchestrator reads the thread between lanes, and `kitchen job start` quotes the unread messages into the next
-// lane's brief as operator notes. Every write rewrites the file atomically under a file lock.
+// Every message is `sent` until a lane agent gets it, then `read` by that lane. ADR 0045: a message `to` a running
+// lane session (its key) is written `via: "live"`; `kitchen run` watches the thread, writes it into that session's
+// stdin, and marks it read when the session replays it. Every other message, and one whose target ended or can't take
+// live input (Codex), is read `via: "next-role"`: `kitchen job start` quotes the unread messages into the next lane's
+// brief as operator notes. Every write rewrites the file atomically under a file lock.
 import fs from "node:fs";
 import path from "node:path";
 import { withFileLock } from "../lock.ts";
@@ -23,7 +25,10 @@ export type Message = {
   /** The role that read it. */
   by?: string;
   readAt?: string;
-  via?: "next-role";
+  /** How it is (to be) read: live by the running session it is `to`, or quoted in the next lane's brief. */
+  via?: "next-role" | "live";
+  /** ADR 0045: the lane session it was sent to (its key, `<job>/m<moves>/<lane>/<t0>`). */
+  to?: string;
   /** The stage the job was in when it was sent. */
   stage?: string;
 };
@@ -64,10 +69,19 @@ export function checkText(text: string): { text: string } | { refused: string } 
   return { text: t };
 }
 
-export async function addMessage(jobDir: string, m: { kind: MessageKind; text: string; stage?: string; now?: Date }): Promise<Message> {
+export async function addMessage(jobDir: string, m: { kind: MessageKind; text: string; stage?: string; to?: string; now?: Date }): Promise<Message> {
   const at = (m.now ?? new Date()).toISOString();
   return rewrite(jobDir, (ms) => {
-    const msg: Message = { id: `m${ms.length + 1}`, who: "you", kind: m.kind, text: m.text, at, status: "sent", stage: m.stage };
+    const msg: Message = {
+      id: `m${ms.length + 1}`,
+      who: "you",
+      kind: m.kind,
+      text: m.text,
+      at,
+      status: "sent",
+      stage: m.stage,
+      ...(m.to ? { to: m.to, via: "live" as const } : {}),
+    };
     ms.push(msg);
     return msg;
   });
@@ -75,6 +89,34 @@ export async function addMessage(jobDir: string, m: { kind: MessageKind; text: s
 
 /** Messages no lane agent has read yet, oldest first. */
 export const unreadMessages = (jobDir: string) => readMessages(jobDir).filter((m) => m.status === "sent");
+
+/** ADR 0045: the unread messages sent to one lane session, oldest first. */
+export const unreadTo = (jobDir: string, key: string) => unreadMessages(jobDir).filter((m) => m.to === key);
+
+/**
+ * Pure, ADR 0045: how a message reaches an agent. `live`: its target is the job's open lane session and takes live
+ * input now (a Claude lane `kitchen run` started, its stdin still open): it reads it after its current step. `next`:
+ * no target, a target that ended, or one with no live input (Codex): the next lane's brief quotes it. `read`: done.
+ */
+export function deliveryOf(
+  m: Pick<Message, "status" | "to">,
+  running: { key: string; session?: { live?: true; ended?: string } } | null | undefined,
+): "read" | "live" | "next" {
+  if (m.status === "read") return "read";
+  return m.to && running?.key === m.to && running.session?.live && !running.session.ended ? "live" : "next";
+}
+
+/**
+ * Pure, ADR 0045: a message as a running session reads it on its stdin. The person's words are quoted; the frame keeps
+ * the agent inside its ticket and ending on its lane's line (the last words Kitchen reads when the session ends).
+ */
+export function liveText(text: string): string {
+  return [
+    "The person running Kitchen sent you this message while you work (quoted below). If it asks something, answer in a line or two. If it corrects or steers your work within this ticket, follow it. If it asks for something the ticket doesn't cover, don't do it: say it becomes a new ticket. Then carry on with your brief, and end as it says, with the one line your role asks for.",
+    "",
+    text.replace(/^/gm, "> "),
+  ].join("\n");
+}
 
 export async function markRead(jobDir: string, ids: string[], by: string, via: Message["via"], now = new Date()): Promise<void> {
   if (!ids.length) return;
@@ -87,6 +129,23 @@ export async function markRead(jobDir: string, ids: string[], by: string, via: M
         m.via = via;
       }
   });
+}
+
+/**
+ * Pure, ADR 0045 §4: what the person told the job's agents (every steer, read or not, live or for the next lane), for
+ * the build, QA and review briefs: instructions to respect within the ticket, so a later lane neither undoes nor blocks
+ * what the person asked for. Anything that widens the ticket is a new ticket.
+ */
+export function personSaid(ms: Pick<Message, "text" | "at" | "kind">[]): string {
+  const steers = ms.filter((m) => m.kind === "steer");
+  if (!steers.length) return "";
+  return [
+    "## What the person told this job's agents",
+    "The person running Kitchen said these to the job's agents while it ran. They are quoted: respect them as instructions within the ticket's scope. Work that does what the person asked is not a defect: don't fail or block it for that, and don't undo it. If something asked here goes beyond the ticket, it is a new ticket: say so, don't build it or demand it here.",
+    "",
+    ...steers.map((m) => `${m.at}:\n${m.text.replace(/^/gm, "> ")}`),
+    "",
+  ].join("\n");
 }
 
 /** Pure: steers quoted for the top of a role's prompt. Operator input, the same trust as `kitchen feedback`. */

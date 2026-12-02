@@ -6,12 +6,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { claudeBin, codexBin } from "../agents/find-bin.ts";
 import { claudeLaneEnv, codexCleanArgs, codexPins, type LaneSetup, NO_SETUP, readLaneSetup } from "../agents/provider.ts";
-import { claudeScope, endGroup, finalLine, finalOk, runAgentSession } from "../agents/session.ts";
+import { claudeScope, endGroup, finalLine, finalOk, LiveInput, runAgentSession } from "../agents/session.ts";
 import { type Config, LANE_ROLES, loadConfig, modelFor } from "../config.ts";
 import { git } from "../engine/git.ts";
 import { finish, next, type Started, start } from "../engine/jobs.ts";
 import { laneWords } from "../engine/lanes.ts";
 import type { Job, Lane, LaneSession } from "../engine/machine.ts";
+import { liveText, markRead, unreadTo } from "../engine/messages.ts";
 import { findJob, jobDirOf, listJobs, roundDir, updateJob } from "../engine/store.ts";
 import { appendLedger } from "../ledger/append.ts";
 import { processStart, unconfirmed } from "../lock.ts";
@@ -84,10 +85,14 @@ export function laneCommand(
       ...(o.writable ?? []).flatMap((d) => ["--add-dir", d]),
       s.prompt,
     ];
+  // ADR 0045: the prompt is the first user message on stdin, and stdin stays open for the person's live messages
+  // (LiveInput); each one is replayed on stdout once the session reads it.
   return [
     ...bin,
     "-p",
-    s.prompt,
+    "--input-format",
+    "stream-json",
+    "--replay-user-messages",
     "--model",
     s.model,
     "--permission-mode",
@@ -154,6 +159,8 @@ export function workLine(line: string): boolean {
     // ADR 0037 §1: an API error message whose cause is the API's or the account's is not work; one that is the job's
     // (a context that overflows) is, so its session takes the normal path and spends a try rather than looping.
     if (e.type === "assistant" && e.is_api_error_message === true) return !claudeLost(e);
+    // ADR 0045: a user message claude replays (the brief, the person's) is input, not work.
+    if (e.type === "user" && (e as { isReplay?: unknown }).isReplay === true) return false;
     return e.type === "assistant" || e.type === "user" || e.type === "item.started" || e.type === "item.completed";
   } catch {
     return false;
@@ -229,6 +236,34 @@ export function codexUsage(line: string): Record<string, number> | null {
   }
 }
 
+/**
+ * Pure, ADR 0045: what a result line adds to its session's cost, and the session's total after it; null for any other
+ * line. A live session has one result per turn, and claude's `total_cost_usd` is the session's running total ("read
+ * the latest result rather than summing"): each turn adds what the total grew by. A total that went down is taken as
+ * that turn's own cost.
+ */
+export function turnCost(line: string, total: number): { add: number; total: number } | null {
+  const usd = sessionCost(line);
+  if (usd === null) return null;
+  return usd >= total ? { add: usd - total, total: usd } : { add: usd, total: total + usd };
+}
+
+/** ADR 0045: watch a job's thread (its folder, where messages.jsonl is renamed into place), and poll it every second. */
+function watchThread(dir: string, poke: () => void): () => void {
+  let w: fs.FSWatcher | null = null;
+  try {
+    w = fs.watch(dir, (_e, f) => {
+      if (!f || String(f).startsWith("messages")) poke();
+    });
+    w.on("error", () => {});
+  } catch {}
+  const t = setInterval(poke, 1_000);
+  return () => {
+    w?.close();
+    clearInterval(t);
+  };
+}
+
 const lastOf = (s: string) =>
   s
     .trim()
@@ -284,9 +319,35 @@ async function lane(repo: string, cfg: Config, s: Started, st: State, o: { grace
     });
   let opened: Promise<unknown> = Promise.resolve();
   let paid = false;
+  // ADR 0045: a Claude lane takes the person's messages to it while it works. The thread is the contract: a message
+  // `to` this session is written to its stdin, and read once the session replays it. Codex has no live input: its
+  // messages wait for the next lane's brief.
+  const live = codex
+    ? undefined
+    : new LiveInput(s.prompt, {
+        unread: () => unreadTo(dir, key).map((m) => ({ id: m.id, text: liveText(m.text) })),
+        read: async (id) => {
+          await markRead(dir, [id], `${s.lane} agent`, "live");
+          out(`${job.id}  ${s.lane} agent read your message ${id}`);
+        },
+      });
+  const unwatch = live ? watchThread(dir, () => live.deliver()) : () => {};
+  live?.whenClosed(() => {
+    unwatch();
+    // From here a message to it waits for the next lane (the dashboard says so).
+    opened = opened.then(() =>
+      setSession((x) => {
+        const y = { ...(x ?? { pid: 0, start: null }) };
+        delete y.live;
+        return y;
+      }),
+    );
+  });
   try {
     return await session();
   } finally {
+    live?.close();
+    unwatch();
     // ADR 0030 §5: the reserve is given back whatever happened; a session cut off before its result (stopped,
     // crashed) spent all of it, as far as anyone knows.
     st.reserved -= o.reserve ?? 0;
@@ -302,14 +363,18 @@ async function lane(repo: string, cfg: Config, s: Started, st: State, o: { grace
     let apiErr: ApiError | null = null;
     let stderr = "";
     const tokens: Record<string, number> = {};
+    /** ADR 0045: the session's running total so far, and its turns (one result each). */
+    let cost = 0;
+    let turns = 0;
     const r = await runAgentSession(argv, {
       cwd: codex ? s.cwd : repo,
       // ADR 0030 §2: the hooks bind a top-level lane session to its job from here.
       env: { ...env, KITCHEN_JOB: job.id },
       graceMs: o.graceMs,
+      live,
       onStart: (pid) => {
         // The person stopped or removed the job between its lane opening and this start: the session ends at once.
-        opened = setSession(() => ({ pid, start: processStart(pid) })).then((j) => {
+        opened = setSession(() => ({ pid, start: processStart(pid), ...(live ? { live: true as const } : {}) })).then((j) => {
           if (j.running?.key !== key)
             try {
               process.kill(-pid, "SIGTERM");
@@ -335,11 +400,15 @@ async function lane(repo: string, cfg: Config, s: Started, st: State, o: { grace
           subtype = String((JSON.parse(l) as { subtype?: unknown }).subtype ?? "");
         }
         for (const [k, v] of Object.entries(codexUsage(l) ?? {})) tokens[k] = (tokens[k] ?? 0) + v;
-        const usd = sessionCost(l);
-        if (usd !== null && !paid) {
+        // ADR 0045: every turn's cost counts (the run's budget, the ledger), each turn under its own key.
+        const c = turnCost(l, cost);
+        if (c) {
           paid = true;
-          st.spent += usd;
-          appendLedger(repo, { job: job.id, stage: s.lane, round: job.round, event: "session", key: `${key}/session`, usd });
+          cost = c.total;
+          turns++;
+          st.spent += c.add;
+          const k = turns === 1 ? `${key}/session` : `${key}/session/${turns}`;
+          appendLedger(repo, { job: job.id, stage: s.lane, round: job.round, event: "session", key: k, usd: c.add });
         }
       },
     });
