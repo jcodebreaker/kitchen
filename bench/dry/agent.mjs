@@ -9,6 +9,7 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { LARGE_REFS } from "./large-ref.mjs";
 import { REFS } from "./ref.mjs";
 
 const argv = process.argv.slice(2);
@@ -40,7 +41,9 @@ say({ type: "assistant", message: { content: [{ type: "text", text: `stand-in ${
 const round = path.dirname(brief);
 const jobDir = path.dirname(path.dirname(round));
 const map = JSON.parse(fs.readFileSync(process.env.BENCH_DRY_MAP ?? "", "utf8"));
-const t = map[id];
+// ADR 0047: a work stream (<job>.s<n>) is its job's ticket, part n (dry/large-ref.mjs `<key>#<n>`).
+const part = /^(.+)\.s(\d+)$/.exec(id);
+const t = map[id] ?? (part && map[part[1]] ? { ...map[part[1]], key: `${map[part[1]].key}#${part[2]}` } : undefined);
 if (!t) finish(`stand-in: job ${id} is not a bench ticket; did nothing`);
 const git = (...a) =>
   execFileSync("git", ["-C", cwd, "-c", "user.name=bench", "-c", "user.email=bench@example.test", "-c", "commit.gpgSign=false", ...a], { encoding: "utf8" });
@@ -64,7 +67,7 @@ switch (lane) {
     } catch {}
     const conflicted = git("diff", "--name-only", "--diff-filter=U").split("\n").filter(Boolean);
     for (const f of conflicted) git("checkout", "--theirs", "--", f);
-    REFS[t.key]?.(cwd);
+    (REFS[t.key] ?? LARGE_REFS[t.key])?.(cwd);
     git("add", "-A");
     if (merging) git("commit", "--no-edit");
     else if (git("status", "--porcelain").trim()) git("commit", "-m", `${t.key}: the reference change`);

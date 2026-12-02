@@ -5,7 +5,8 @@ import fs from "node:fs";
 import path from "node:path";
 import type { TicketKind } from "./tickets.ts";
 
-export type LaneCost = { lane: string; model: string; usd: number };
+/** One lane session: its lane, model and cost; `secs`, its wall-clock time (start to finish), and its job, when known. */
+export type LaneCost = { lane: string; model: string; usd: number; secs?: number; job?: string };
 export const BENCH_LANES = ["intake", "build", "qa", "review", "regress"] as const;
 export type BenchLane = (typeof BENCH_LANES)[number];
 
@@ -59,26 +60,38 @@ export function knownCosts(resultsDir: string, ledger?: string): LaneCost[] {
   return out;
 }
 
-/** Pure: each lane session's cost in a ledger: the session line's usd, with the lane and model its start line named. */
+/**
+ * Pure: each lane session's cost in a ledger: the session line's usd, with the lane and model its start line named,
+ * its job, and its wall-clock seconds from its end line (Kitchen's own, from the lane's start to its finish).
+ */
 export function ledgerCosts(text: string): LaneCost[] {
   const lines = text
     .split("\n")
     .filter(Boolean)
     .flatMap((l) => {
       try {
-        return [JSON.parse(l) as { event?: string; key?: string; stage?: string; model?: string; usd?: number }];
+        return [JSON.parse(l) as { event?: string; key?: string; stage?: string; model?: string; usd?: number; secs?: number; job?: string }];
       } catch {
         return [];
       }
     });
   const starts = new Map(lines.filter((l) => l.event === "agent" && l.key?.endsWith("/start")).map((l) => [l.key?.slice(0, -"/start".length), l]));
+  const ends = new Map(lines.filter((l) => l.event === "agent" && l.key?.endsWith("/end")).map((l) => [l.key?.slice(0, -"/end".length), l.secs]));
   const seen = new Set<string>();
   const out: LaneCost[] = [];
   for (const l of lines) {
     if (l.event !== "session" || typeof l.usd !== "number" || !l.key || seen.has(l.key)) continue;
     seen.add(l.key);
-    const s = starts.get(l.key.slice(0, -"/session".length));
-    out.push({ lane: l.stage ?? "?", model: s?.model ?? "?", usd: l.usd });
+    const run = l.key.slice(0, -"/session".length);
+    const s = starts.get(run);
+    const secs = ends.get(run);
+    out.push({
+      lane: l.stage ?? "?",
+      model: s?.model ?? "?",
+      usd: l.usd,
+      ...(typeof secs === "number" ? { secs: Math.round(secs) } : {}),
+      ...(l.job ? { job: l.job } : {}),
+    });
   }
   return out;
 }
