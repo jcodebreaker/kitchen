@@ -8,6 +8,7 @@ import path from "node:path";
 import { type Gh, realGh } from "../engine/staging.ts";
 import { kitchenDir, writeAtomic } from "../engine/store.ts";
 import { ownerAlive, processStart, withFileLock } from "../lock.ts";
+import { withoutSousChef } from "../run/orchestrator.ts";
 import { BUILTIN, listSources, readState, type SourceConfig, type SourceState, writeState } from "../sources/config.ts";
 import { type ReadResult, readGithub } from "../sources/github.ts";
 import { slackToken } from "../sources/secret.ts";
@@ -163,7 +164,12 @@ export async function collect(repo: string, out: Out, o: { readers?: Readers; tr
 export function detachCollect(repo: string, cli: string, out: Out, extra: string[] = []): number {
   fs.mkdirSync(kitchenDir(repo), { recursive: true });
   const fd = fs.openSync(collectLog(repo), "a");
-  const child = spawn(process.execPath, [cli, "collect", "--repo", repo, ...extra], { cwd: repo, detached: true, stdio: ["ignore", fd, fd], env: process.env });
+  const child = spawn(process.execPath, [cli, "collect", "--repo", repo, ...extra], {
+    cwd: repo,
+    detached: true,
+    stdio: ["ignore", fd, fd],
+    env: withoutSousChef(process.env),
+  });
   child.unref();
   fs.closeSync(fd);
   out(`collect detached: pid ${child.pid}, log ${path.relative(repo, collectLog(repo))}`);

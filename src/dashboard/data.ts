@@ -8,15 +8,18 @@ import { type Config, LANE_ROLES, loadConfig, modelFor, targetOf } from "../conf
 import { readControl } from "../engine/control.ts";
 import { type FailKind, failureOf } from "../engine/diagnose.ts";
 import { diffSize } from "../engine/git.ts";
-import { heartbeatFile, IN_SESSION_MS, syncPrs } from "../engine/jobs.ts";
+import { heartbeatFile, syncPrs } from "../engine/jobs.ts";
 import { claimOf, criteriaOf, leftOutOf, readIntake, readQa, readReview, reviewChecks } from "../engine/lanes.ts";
 import { BY_YOU_STOPPED, isActive, isCheck, type Job, PR_OPEN_WORDS, pausedByYou, prOpen, promotable, type Stage } from "../engine/machine.ts";
+import { readNotes } from "../engine/notes.ts";
 import { type Plan, planWave } from "../engine/plan.ts";
 import { JOB_ID, jobDirOf, scanJobs } from "../engine/store.ts";
 import { type Kept, listKept } from "../inbox/schedule.ts";
 import { type LedgerLine, readLedger } from "../ledger/append.ts";
-import { ownerAlive } from "../lock.ts";
 import { liveRun } from "../run/orchestrator.ts";
+import { finishing } from "../sous-chef/events.ts";
+import { askOf } from "../sous-chef/notify.ts";
+import { sousChefStatus } from "../sous-chef/status.ts";
 import { activityOf, type Ev } from "./activity.ts";
 
 export type Chip = { id: string; result: string };
@@ -346,6 +349,8 @@ export type JobCard = {
   promotable: boolean;
   /** ADR 0047: its work streams, each with its live line (nested under Build), when intake split it; else null. */
   streams: StreamRow[] | null;
+  /** ADR 0046: Sous-chef's question for the person, still open (the job shows in Needs you with it); null otherwise. */
+  sousAsk: { text: string; at: string } | null;
 };
 
 /** ADR 0047: one work stream as the dashboard nests it under its job's Build: its builder's state and live line. */
@@ -429,6 +434,8 @@ export type Snapshot = {
   /** ADR 0023: each lane's model for the active tool (the orchestrator line says it; a click changes it). */
   models: { role: string; lane: string; model: string }[];
   runner: { running: boolean; text: string };
+  /** ADR 0046: whether Sous-chef watches, its last note on this repo's jobs, and its spend (all repos: it is one). */
+  sousChef: { running: boolean; responding: boolean; text: string; lastNote: string | null; today: number; total: number };
   phases: { k: Phase; nm: string }[];
   lanes: { k: Lane; nm: string; who: string }[];
   jobs: JobCard[];
@@ -437,13 +444,10 @@ export type Snapshot = {
   corrupt: string[];
 };
 
-/** ADR 0030 §3: the lane's session (one `kitchen run` started) is over, and the lane not finished yet. */
-export const finishing = (j: Pick<Job, "running">, alive: (o: { pid: number; start: string | null }) => boolean = ownerAlive): boolean => {
-  const s = j.running?.session;
-  return !!s && !s.pending && (!!s.ended || !alive(s));
-};
+/** ADR 0030 §3: the lane's session is over and the lane not finished yet: one function with Sous-chef's lane health. */
+export { finishing };
 
-/** The orchestrator: `kitchen run`'s session, or an in-session one seen in the last 15 minutes. */
+/** The orchestrator: `kitchen run`'s session (ADR 0046 §10: in-session orchestrators are retired). */
 export function orchestrator(repo: string, now = Date.now()): { running: boolean; text: string } {
   const r = liveRun(repo);
   if (r) return { running: true, text: `kitchen run, pid ${r.pid}` };
@@ -452,8 +456,6 @@ export function orchestrator(repo: string, now = Date.now()): { running: boolean
     const ago = (now - Date.parse(h.at)) / 1000;
     const when = ago < 90 ? `${Math.round(ago)}s` : `${Math.round(ago / 60)} min`;
     if (h.drained) return { running: false, text: `idle: the last orchestrator drained the queue ${when} ago` };
-    // ADR 0030 §3: `kitchen run`'s own plans say nothing once it is gone (run.json says whether it lives).
-    if (h.by !== "run" && ago * 1000 < IN_SESSION_MS) return { running: true, text: `an orchestrator session (/kitchen run), last wave ${when} ago` };
     return { running: false, text: `not running (last seen ${when} ago)` };
   } catch {
     return { running: false, text: "not running" };
@@ -495,6 +497,7 @@ export async function snapshot(repo: string, now = Date.now()): Promise<Snapshot
   const corrupt: string[] = [];
   const removed: { id: string; at: string }[] = [];
   const kept = listKept(repo);
+  let lastNote: string | null = null;
   for (const e of all) {
     if (!e.job || !JOB_ID.test(e.job.id)) {
       corrupt.push(e.id);
@@ -526,6 +529,9 @@ export async function snapshot(repo: string, now = Date.now()): Promise<Snapshot
     const stage = workStage(j);
     const streams = streamRows(repo, j, open);
     const streaming = !!streams?.some((x) => x.st === "run") && orch.running;
+    const ask = askOf(dir);
+    const lastSous = [...readNotes(dir)].reverse().find((n) => n.who === "sous-chef")?.at ?? null;
+    if (lastSous && (!lastNote || lastSous > lastNote)) lastNote = lastSous;
     jobs.push({
       id: j.id,
       title: j.title,
@@ -555,7 +561,8 @@ export async function snapshot(repo: string, now = Date.now()): Promise<Snapshot
       ...(cfg && targetOf(cfg, j) !== cfg.staging.branch ? { target: targetOf(cfg, j) } : {}),
       report: fs.existsSync(path.join(dir, "report.html")) ? `jobs/${encodeURIComponent(j.id)}/report.html` : null,
       branch: j.branch,
-      state: stateOf(j),
+      // ADR 0046: Sous-chef's open question puts the job in Needs you, wherever it is.
+      state: ask ? "you" : stateOf(j),
       phase: phaseOf(stage),
       phases: phasesOf(j, chk),
       checks: { ok: crit.filter((x) => x.st === "ok").length, total: crit.length },
@@ -580,7 +587,7 @@ export async function snapshot(repo: string, now = Date.now()): Promise<Snapshot
           : null,
       files: await changesOf(j, now),
       doneAt: j.doneAt ?? null,
-      lane: laneOf(j),
+      lane: ask ? "you" : laneOf(j),
       proof:
         j.stage === "rejected" || ("criteria" in qaNow && qaNow.verdict === "INCOMPLETE")
           ? null
@@ -611,6 +618,7 @@ export async function snapshot(repo: string, now = Date.now()): Promise<Snapshot
       verified: j.stage === "done" ? (j.verified?.words ?? null) : null,
       promotable: promotable(j),
       streams,
+      sousAsk: ask ? { text: ask.what, at: ask.at } : null,
     });
   }
   const who = laneWho(cfg);
@@ -626,6 +634,10 @@ export async function snapshot(repo: string, now = Date.now()): Promise<Snapshot
     tool: cfg?.agent.tool ?? null,
     models: cfg ? LANE_ROLES.map((role) => ({ role, lane: LANE_SHORT[role], model: modelFor(cfg as Config, role) })) : [],
     runner: orch,
+    sousChef: (() => {
+      const sc = sousChefStatus(now);
+      return { running: sc.running, responding: sc.responding, text: sc.text, lastNote, today: sc.spend?.today ?? 0, total: sc.spend?.total ?? 0 };
+    })(),
     phases: PHASES.map((p) => ({ k: p.k, nm: p.nm })),
     lanes: LANES.map((l) => ({ k: l.k, nm: l.nm, who: who[l.k] })),
     jobs: jobs.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),

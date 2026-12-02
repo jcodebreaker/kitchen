@@ -395,6 +395,19 @@ a.btn{text-decoration:none}a.btn:not(.pri):not(.act){color:var(--fg)}
 .cvsub{color:var(--mute);font-size:12.5px;margin-bottom:14px}
 .cvlist{display:flex;flex-direction:column;gap:9px}
 .closed{font-size:12.5px;color:var(--faint);padding:4px 2px}
+/* ADR 0046: Sous-chef's notes on the step path, its question on a Needs-you row, and its line in the footer */
+.note{display:grid;grid-template-columns:16px minmax(0,1fr) auto;gap:10px;align-items:start;padding:8px 10px;margin:4px 0 8px;border-radius:10px;background:color-mix(in srgb,var(--fg) 4%,transparent)}
+.note .ch{color:var(--fg2);margin-top:1px;display:inline-grid}
+.note b{font-weight:600;color:var(--fg)}
+.note p{margin:2px 0 0;color:var(--fg2);font-size:12.5px;line-height:1.5;white-space:pre-line;overflow-wrap:anywhere}
+.note .du{font-size:11.5px;color:var(--faint)}
+.note.ask{background:var(--act-bg);box-shadow:inset 0 0 0 1px var(--act-line)}
+.note.ask .ch,.note.ask b{color:var(--act-fg)}
+.chef{display:inline-grid;vertical-align:-3px;margin-right:5px;color:var(--fg2)}
+.sub.ask{color:var(--fg2);white-space:normal}
+.foot2 .sc{display:inline-flex;align-items:center;gap:6px;color:var(--fg2)}
+.foot2 .sc .pulse{width:7px;height:7px;border-radius:50%;background:var(--ok);display:inline-block}
+.foot2 .sc.off .pulse{background:var(--faint)}
 
 .crit{display:grid;grid-template-columns:16px 1fr;gap:3px 10px;padding:11px 0;border-top:1px solid var(--line);align-items:start}
 .crit:first-child{border-top:0}
@@ -849,6 +862,7 @@ function restarted(){
 /* ───────── icons ───────── */
 const sv=(d,w=16)=>`<svg width="${w}" height="${w}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
 const I={
+  chef:sv('<path d="M4.8 9.6V13h6.4V9.6"/><path d="M4.8 9.6a2.6 2.6 0 0 1-.5-5.1A3 3 0 0 1 8 2.6a3 3 0 0 1 3.7 1.9 2.6 2.6 0 0 1-.5 5.1"/><path d="M4.8 11.3h6.4"/>'),
   msg:sv('<path d="M2.5 4.5a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2H8l-3.2 2.4V11.5h-.3a2 2 0 0 1-2-2z"/>'),
   up:sv('<path d="M8 12.5v-9M4 7l4-4 4 4"/>',14), pause:sv('<path d="M5.5 3.5v9M10.5 3.5v9"/>',14), play:sv('<path d="M5 3.2l7.5 4.8L5 12.8z"/>',14),
   stop:sv('<rect x="4" y="4" width="8" height="8" rx="1.5"/>',14), trash:sv('<path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.6 4.5l.6 8.4a1 1 0 0 0 1 .9h3.6a1 1 0 0 0 1-.9l.6-8.4"/>',14), x:sv('<path d="M4 4l8 8M12 4l-8 8"/>'), back:sv('<path d="M10 3L5 8l5 5"/>'), go:sv('<path d="M6 3l5 5-5 5"/>',14),
@@ -900,6 +914,9 @@ const sidx=j=>Math.max(0,steps(j).findIndex(s=>s.k===j.phase));
 const stp=j=>steps(j)[sidx(j)]||{nm:""};
 const stopped=j=>j.pausedBy==="stop";
 /* you, run (working, paused or waiting) or done (finished, rejected, stopped by you): the List's sections and every count. */
+/* ADR 0046: Sous-chef watches (its heartbeat); an answer goes to it for its own question, or a ticket it refines. */
+const sousOn=()=>!!(snap&&snap.sousChef&&snap.sousChef.running&&snap.sousChef.responding);
+const toSous=j=>!!j.sousAsk||(sousOn()&&!!j.waits&&j.waits.for==="refine");
 const group=j=>j.state==="you"?"you":stopped(j)?"done":j.state==="run"||j.state==="paused"?"run":"done";
 /* What the composer and the controls act on: a stopped job still takes a note and a Resume, like a paused one. */
 const wgroup=j=>stopped(j)?"run":group(j);
@@ -910,8 +927,8 @@ const secsOf=j=>j.secs0+(ended(j)?0:(performance.now()-j.at0)/1000);
 const since=iso=>Math.max(0,(Date.now()-Date.parse(iso))/1000);
 const short=s=>s<60?Math.floor(s)+"s":s<3600?Math.floor(s/60)+"m":s<86400?Math.floor(s/3600)+"h":Math.floor(s/86400)+"d";
 /* Running: time in this stage. Needs you: how long it has waited. Paused: frozen at the time it ran before the pause. */
-function timerHTML(j){if(j.state==="you")return `<i>waiting</i> ${short(since(j.movedAt))}`;if(j.state==="paused")return clock(j.pausedSecs||0);return clock(since(j.movedAt))}
-function timerTitle(j){return j.state==="you"?"Waiting for you since "+hhmm(j.movedAt):j.state==="paused"?"Ran this long in the stage before it was paused":"Time in this stage"}
+function timerHTML(j){if(j.state==="you")return `<i>waiting</i> ${short(since(j.sousAsk?j.sousAsk.at:j.movedAt))}`;if(j.state==="paused")return clock(j.pausedSecs||0);return clock(since(j.movedAt))}
+function timerTitle(j){return j.state==="you"?"Waiting for you since "+hhmm(j.sousAsk?j.sousAsk.at:j.movedAt):j.state==="paused"?"Ran this long in the stage before it was paused":"Time in this stage"}
 let view="list";try{view=localStorage.getItem("kitchen.view")==="board"?"board":"list"}catch(e){}
 try{const t=localStorage.getItem("kitchen.theme");if(t)document.documentElement.dataset.theme=t}catch(e){}
 let drafts={},expanded=null,open=null,tab="activity",openSegs=new Set(),sel=null,fresh=new Set(),just=new Set(),pending={},sigs={},typing=new Map();
@@ -988,6 +1005,8 @@ function evHTML(e,uid,anim,who){
   if(e.c==="tool"){const live=liveOpen(e);return `<div class="ev tool${live?" live":""}${a}"><span class="vb">${esc(e.vb||e.t)}</span><span class="tg${live?" shim":""}">${esc(e.tg||"")}</span>${e.df?dfHTML(...e.df):""}<span class="du num" ${live&&e.at?`data-at="${esc(e.at)}"`:""}>${live?(e.at?elapsed(e.at).toFixed(1):"0.0")+"s":(e.dur||0).toFixed(1)+"s"}</span></div>`}
   if(e.c==="res"||e.c==="bad") return `<div class="ev ${e.c}${a}">${e.c==="res"?I.chk:I.xx}<span>${esc(e.t)}</span></div>`;
   if(e.c==="you") return `<div class="ev you${a}"><div class="bub">${esc(e.t)}</div><div class="ms">${esc(e.status)}${e.at?" · "+hhmm(e.at):""}</div></div>`;
+  /* ADR 0046: a note of Sous-chef's (its open question stands out) */
+  if(e.c==="note") return `<div class="note ${e.open?"ask":""}${a}"><span class="ch">${I.chef}</span><div><b>${e.who==="you"?"You":"Sous-chef"}</b><p>${esc(e.t)}</p></div><span class="du mono">${hhmm(e.at).slice(0,5)}</span></div>`;
   if(e.c==="ask") return `<div class="ev ask${a}"><span class="whoo">${e.who==="Kitchen"?"Kitchen needs you":esc(e.who||"Agent")+" asks"}</span>${e.diag?dgPanel(e.diag):`<p>${md(e.t)}</p>`}</div>`;
   return `<div class="ev sys${a}">${esc(e.t)}${e.at?` · <span class="mono">${hhmm(e.at)}</span>`:""}</div>`;
 }
@@ -1075,8 +1094,8 @@ function icon(j){return S[found(j)?"warn":j.state==="done"?"ok":j.state==="rejec
    or Codex, or intake's criteria and what it left out. Its buttons sit under it (.tka). */
 function waitHTML(j){const w=j.waits;if(!w)return "";
   const li=xs=>`<ul>${xs.map(x=>`<li title="${esc(x)}">${esc(x)}</li>`).join("")}</ul>`;
-  if(w.for==="refine"){const c="/kitchen refine "+j.num;
-    return `<div class="wt"><div class="wh">Refine with you <i>· ${esc(w.reason.replace("-"," "))}</i></div>${w.items.length?li(w.items.slice(0,4)):""}<div class="cmd"><code>${esc(c)}<button type="button" class="ib" data-act="copy-cmd" data-cmd="${esc(c)}" title="Copy ${esc(c)}" aria-label="Copy ${esc(c)}">${I.copy}</button></code><span>Run in Claude Code or Codex</span></div></div>`}
+  if(w.for==="refine"){const on=sousOn(),c="kitchen sous-chef";
+    return `<div class="wt"><div class="wh">Refine with you <i>· ${esc(w.reason.replace("-"," "))}</i></div>${w.items.length?li(w.items.slice(0,4)):""}<div class="cmd">${on?`<span><span class="chef">${I.chef}</span>Sous-chef is refining it with you in its terminal. Or answer here.</span>`:`<code>${esc(c)}<button type="button" class="ib" data-act="copy-cmd" data-cmd="${esc(c)}" title="Copy ${esc(c)}" aria-label="Copy ${esc(c)}">${I.copy}</button></code><span>Start Sous-chef: it refines it with you</span>`}</div></div>`}
   return `<div class="wt"><div class="wh">Approve the criteria</div>${li(w.items)}<div class="lo" title="${esc(w.leftOut||"nothing")}">Left out: ${esc(w.leftOut||"nothing")}</div></div>`}
 const approveBtns=(j,ex)=>`<span class="tka"><button type="button" class="btn act sm" data-act="approve" data-id="${esc(j.id)}" title="Build it on these criteria (kitchen approve ${esc(j.num)})">Approve</button><button type="button" class="btn sm" data-act="message" data-id="${esc(j.id)}">${ex?"Close":"Ask for changes"}</button></span>`;
 function rowHTML(j){
@@ -1084,6 +1103,7 @@ function rowHTML(j){
   let sub="",mid="",tm="",acts="";
   if(g==="you"&&j.waits){sub=waitHTML(j)+(j.waits.for==="confirm"?approveBtns(j,ex):"");mid=j.waits.for==="confirm"?"":`<button class="btn sm rep" data-act="message" data-id="${esc(j.id)}">${ex?"Close":"Reply"}</button>`;tm=`<span class="tm mono num" data-tm="${esc(j.id)}" title="${esc(timerTitle(j))}">${timerHTML(j)}</span>`}
   else if(g==="you"&&held(j)){sub=j.checking?`<div class="sub" id="lv-${esc(j.id)}">${liveHTML(j)}</div>`:dgRow(j)+readyBtns(j,ex&&asking.has(j.id));tm=`<span class="tm mono num" data-tm="${esc(j.id)}" title="${esc(timerTitle(j))}">${timerHTML(j)}</span>`}
+  else if(g==="you"&&j.sousAsk){sub=`<div class="sub ask"><span class="chef">${I.chef}</span>${esc(j.sousAsk.text)}</div>`;mid=`<button class="btn act sm rep" data-act="message" data-id="${esc(j.id)}">${ex?"Close":"Answer"}</button>`;tm=`<span class="tm mono num" data-tm="${esc(j.id)}" title="${esc(timerTitle(j))}">${timerHTML(j)}</span>`}
   else if(g==="you"){sub=dgRow(j);mid=`<button class="btn act sm rep" data-act="message" data-id="${esc(j.id)}">${ex?"Close":"Reply"}</button>`;tm=`<span class="tm mono num" data-tm="${esc(j.id)}" title="${esc(timerTitle(j))}">${timerHTML(j)}</span>`}
   else if(g==="run"){sub=`<div class="sub" id="lv-${esc(j.id)}">${liveHTML(j)}</div>`;mid=chgHTML(j)+trackHTML(j);tm=`<span class="tm mono num" data-tm="${esc(j.id)}" title="${esc(timerTitle(j))}">${timerHTML(j)}</span>`;
     acts=`<span class="acts"><button class="ib" title="Message ${esc(agent(j))}" aria-label="Message agent" data-act="message" data-id="${esc(j.id)}">${I.msg}</button></span>`}
@@ -1137,6 +1157,7 @@ function cardHTML(j){
   const cls=`${l==="you"?"ny":""} ${end?"end":""} ${j.state==="done"?"rdy":""} ${j.state==="rejected"||j.pausedBy==="stop"?"gone":""} ${open===j.id?"open":""} ${sel===j.id?"sel":""} ${just.has(j.id)?"flash":""}`;
   const bot=l==="you"
     ?held(j)?j.checking?`<div class="cbot"><div class="evl" id="lv-${esc(j.id)}">${evLine(j)}</div></div>`:dgCard(j)+readyCardBtns(j)
+    :j.sousAsk?`<div class="cq"><span class="chef">${I.chef}</span>${esc(j.sousAsk.text)}</div><button class="btn act sm" data-act="message" data-id="${esc(j.id)}">Answer</button>`
     :j.waits?waitHTML(j)+(j.waits.for==="confirm"?approveBtns(j,false):`<span class="tka"><button class="btn sm" data-act="message" data-id="${esc(j.id)}">Reply</button></span>`)
     :dgCard(j)+`<button class="btn act sm" data-act="message" data-id="${esc(j.id)}">Reply</button>`
     :`<div class="cbot"><div class="evl" id="lv-${esc(j.id)}">${evLine(j)}</div>${j.state==="rejected"?"":`<button class="ib" title="${j.state==="done"?"Follow up":"Message "+esc(agent(j))}" aria-label="${j.state==="done"?"Follow up":"Message agent"}" data-act="message" data-id="${esc(j.id)}">${I.msg}</button>`}</div>`;
@@ -1156,7 +1177,7 @@ function setView(v){view=v;try{localStorage.setItem("kitchen.view",v)}catch(e){}
 function order(){if(view==="board")return lanes().flatMap(l=>inLane(l.k));
   return [...jobs.filter(j=>group(j)==="you"),...jobs.filter(j=>group(j)==="run"),...jobs.filter(j=>group(j)==="done").sort((a,b)=>doneT(b)-doneT(a))]}
 /* queue-words:start (src/dashboard/server.test.ts runs this block) */
-/* Jobs in a lane move only while an orchestrator works the queue (kitchen run, or /kitchen run in Claude Code); with
+/* Jobs in a lane move only while an orchestrator works the queue (kitchen run); with
    none they are queued. The sidebar and the list (or Board) take their words from here. */
 function queueWords(runnerRunning,run){
   if(runnerRunning)return {group:"Running",hint:"",empty:"Nothing running. Start one with New ticket.",busy:run.length>0};
@@ -1169,7 +1190,7 @@ function renderList(){
     const o=order(),you=o.filter(j=>group(j)==="you"),run=o.filter(j=>group(j)==="run"),done=o.filter(j=>group(j)==="done");
     const idle=snap&&!snap.runner.running&&jobs.some(j=>(j.state==="run"||(j.state==="paused"&&!j.pausedBy)));
     $("#scroll").classList.toggle("bd",view==="board");
-    $("#list").innerHTML=(idle?`<div class="rbar" role="status">${S.paused}<span>No orchestrator is working the queue: jobs move only while one runs.</span><span class="sp" style="flex:1"></span><button type="button" class="btn act sm" data-act="start-runner" title="Start a headless orchestrator session in the background (kitchen run --detach)">${I.play}Start Kitchen</button><button type="button" class="btn ghost sm" data-act="copy" title="Copy kitchen run, to start it in a terminal (or type /kitchen run in Claude Code)">Copy command</button></div>`:"")+
+    $("#list").innerHTML=(idle?`<div class="rbar" role="status">${S.paused}<span>No orchestrator is working the queue: jobs move only while one runs.</span><span class="sp" style="flex:1"></span><button type="button" class="btn act sm" data-act="start-runner" title="Start a headless orchestrator session in the background (kitchen run --detach)">${I.play}Start Kitchen</button><button type="button" class="btn ghost sm" data-act="copy" title="Copy kitchen run, to start it in a terminal">Copy command</button></div>`:"")+
      (view==="board"?boardHTML():`<section id="g-you"><div class="ghead ${you.length?"act":""}">${you.length?S.you:S.wait} Needs you <span class="n num">${you.length}</span></div>${you.map(rowHTML).join("")||'<div class="empty">Nothing needs you.</div>'}</section>
       ${(()=>{const q=queueWords(!!(snap&&snap.runner.running),run);return `<section id="g-run"><div class="ghead">${q.busy?S.run:S.wait} ${q.group} <span class="n num">${run.length}</span><span class="hint">${q.hint}</span></div>${run.map(rowHTML).join("")||`<div class="empty">${q.empty}</div>`}</section>`})()}
       <section id="g-done"><div class="ghead">${S.ok} Done <span class="n num">${done.length}</span></div>${done.map(rowHTML).join("")||'<div class="empty">Nothing done yet.</div>'}</section>`);
@@ -1185,8 +1206,8 @@ function renderCounts(){
   $("#sum").hidden=!you.length;$("#sum").textContent=nyou;
   renderOCounts();$("#sYou").textContent=you.length||"";$("#nYouI").innerHTML=you.length?S.you:S.wait; /* orange only when something needs you */$("#sRun").textContent=run.length||"";{const q=queueWords(!!snap.runner.running,run);$("#sRunN").textContent=q.group;$("#nRunI").innerHTML=q.busy?SB.run:S.wait}$("#sDone").textContent=done.length||"";
   $("#wsName").textContent=snap.repo;const allYou=you.length+otherYou();document.title=(allYou?`(${allYou}) `:"")+"Kitchen · "+snap.repo;
-  $("#tCost").textContent="$"+snap.usdToday.toFixed(2)+" today";$("#tCost").title="$"+snap.usdToday.toFixed(2)+" today, $"+snap.usdTotal.toFixed(2)+" in all, by the lane sessions kitchen run started (an in-session /kitchen run is billed to that session)";
-  $("#foot").innerHTML=`${modelLine()}Orchestrator: ${esc(snap.runner.text)}${snap.runner.running?"":`. Jobs move only while <span class="mono">kitchen run</span> (or <span class="mono">/kitchen run</span> in Claude Code) works the queue.`}${snap.corrupt.length?` · Unreadable job folders: ${esc(snap.corrupt.join(", "))}`:""}`;
+  $("#tCost").textContent="$"+snap.usdToday.toFixed(2)+" today";$("#tCost").title="$"+snap.usdToday.toFixed(2)+" today, $"+snap.usdTotal.toFixed(2)+" in all, by the lane sessions kitchen run started";
+  $("#foot").innerHTML=`${sousLine()}${modelLine()}Orchestrator: ${esc(snap.runner.text)}${snap.runner.running?"":`. Jobs move only while <span class="mono">kitchen run</span> works the queue.`}${snap.corrupt.length?` · Unreadable job folders: ${esc(snap.corrupt.join(", "))}`:""}`;
 }
 function replaceRow(j){if(!j)return;const n=$("#rw-"+CSS.escape(j.id));if(n)keepFocus(()=>{n.outerHTML=view==="board"?cardHTML(j):rowHTML(j);just.delete(j.id);sigs[j.id]=sigOf(j);grow()})}
 function keepFocus(fn){
@@ -1208,11 +1229,12 @@ function composerHTML(j,where="row"){
   if(held(j))return `<form class="cmp" data-cmp="${esc(j.id)}"><div class="box"><textarea rows="1" data-draft="${esc(j.id)}" data-where="${where}" placeholder="What should change in ${esc(j.num)}?" aria-label="What should change in ${esc(j.num)}?" maxlength="4000">${esc(drafts[j.id]||"")}</textarea>
     <div class="cbar"><span class="hint">This starts round ${j.round+1} instead of merging</span><span class="sp"></span>${where==="panel"?`<button type="button" class="btn ghost sm" data-act="ask-cancel" data-id="${esc(j.id)}">Cancel</button>`:""}<button class="send" type="submit" aria-label="Send" title="Send">${I.up}</button></div></div></form>`;
   const mg=j.diag&&j.diag.kind==="merge"; /* ADR 0032: its Reply goes to Build, whatever lane it escalated from */
-  const ph=cf?"What should change in the criteria?":rf?`Answer here, or refine it in Claude Code…`:mg?"Reply to the Build agent…":g==="you"?`Reply to ${a}…`:j.state==="paused"?`Leave a note for ${a}…`:g==="run"?`A note for its next lane: redirect it, add context…`:`What should change in ${j.num}?`;
-  const hint=cf?"Approve builds it on these criteria; a change goes back to intake":rf?"Your answer goes back to intake as your own words":mg?"Your reply goes back to Build":g==="you"?`${Agent(j)} is waiting for you`:g==="done"?"This starts round "+(j.round+1):j.state==="paused"?"Paused. It reads this when you resume":g==="run"?"Goes to its next lane":"Starts round "+(j.round+1);
+  const sc=toSous(j);
+  const ph=sc&&j.sousAsk?"Answer Sous-chef…":cf?"What should change in the criteria?":rf?(sc?"Answer Sous-chef here, or in its terminal…":"Answer here…"):mg?"Reply to the Build agent…":g==="you"?`Reply to ${a}…`:j.state==="paused"?`Leave a note for ${a}…`:g==="run"?`A note for its next lane: redirect it, add context…`:`What should change in ${j.num}?`;
+  const hint=sc?"Sous-chef reads your answer and carries on":cf?"Approve builds it on these criteria; a change goes back to intake":rf?"Your answer goes back to intake as your own words":mg?"Your reply goes back to Build":g==="you"?`${Agent(j)} is waiting for you`:g==="done"?"This starts round "+(j.round+1):j.state==="paused"?"Paused. It reads this when you resume":g==="run"?"Goes to its next lane":"Starts round "+(j.round+1);
   const chips=g==="run"&&j.state!=="paused"?(j.kind==="check"?["Also check it on a phone width","Try an edge case too"]:["Add a test for this","Keep the diff minimal"]):[];
   const ctl=g==="run"&&where==="panel"?"":g==="run"?`<button type="button" class="btn ghost sm" data-act="${j.state==="paused"?"resume":"pause"}" data-id="${esc(j.id)}">${j.state==="paused"?I.play+"Resume":I.pause+"Pause"}</button>${j.state==="paused"?"":`<button type="button" class="btn ghost sm" data-act="stop" data-id="${esc(j.id)}">${I.stop}Stop</button>`}`
-    :g==="you"?`<button type="button" class="btn ghost sm" data-act="reject" data-id="${esc(j.id)}">Reject</button>${cf?`<button type="button" class="btn act sm" data-act="approve" data-id="${esc(j.id)}" title="Build it on these criteria (kitchen approve ${esc(j.num)})">Approve</button>`:""}`
+    :g==="you"?`${j.sousAsk&&!["needs-info","needs-human","ready"].includes(j.stage)?"":`<button type="button" class="btn ghost sm" data-act="reject" data-id="${esc(j.id)}">Reject</button>`}${cf?`<button type="button" class="btn act sm" data-act="approve" data-id="${esc(j.id)}" title="Build it on these criteria (kitchen approve ${esc(j.num)})">Approve</button>`:""}`
     :g==="done"?`<button type="button" class="btn ghost sm" data-act="ask-cancel" data-id="${esc(j.id)}">Cancel</button>`:"";
   /* A done job takes no stray message: its report, its branch, and Ask for changes, which says it starts another round. */
   if(j.state==="done"&&!asking.has(j.id))return doneBar(j);
@@ -1233,7 +1255,7 @@ function askChanges(id,on){const j=J(id);if(!j)return;on?asking.add(id):asking.d
   if(on&&view==="board"&&open!==id)openJob(id);
   else if(open===id)renderPanel();else{expanded=on||!held(j)?id:null;renderList()}
   if(on){const t=$(`textarea[data-draft="${id}"][data-where="${open===id?"panel":"row"}"]`);if(t)t.focus()}}
-async function copyCmd(c){try{await navigator.clipboard.writeText(c);toast("Copied: "+c+". Run it in Claude Code or Codex")}catch(e){toast("Run in Claude Code or Codex: "+c)}}
+async function copyCmd(c){const where=/^kitchen /.test(c)?"Run it in a terminal":"Type it in Sous-chef's terminal";try{await navigator.clipboard.writeText(c);toast("Copied: "+c+". "+where)}catch(e){toast(where+": "+c)}}
 /* Merge into staging (kitchen merge): the gate runs now (a trial merge, the checks); the answer says where it went. */
 const merging=new Set();
 async function mergeJob(id){const j=J(id);if(!j||merging.has(id))return;merging.add(id);
@@ -1277,18 +1299,20 @@ async function send(id){
   if(!text&&j.stage!=="needs-human"){nope(id);return}
   const verb=held(j)||g==="done"?"follow-up":g==="you"?"answer":"steer";
   if(verb==="follow-up"&&!asking.has(id)){nope(id);return}
-  /* ADR 0020: an answer here is read as the refined ticket. Say so once, and send only on a second press. */
-  if(j.waits&&j.waits.for==="refine"&&!sureRefine.has(id)){sureRefine.add(id);toast(`This goes to intake as ${j.num}'s refined ticket. To refine it with Claude, run /kitchen refine ${j.num} in Claude Code.`,"Send anyway",()=>send(id));return}
+  /* ADR 0020: an answer here is read as the refined ticket. Say so once, and send only on a second press. ADR 0046: with
+     Sous-chef watching, it goes to Sous-chef instead, which carries the refinement on. */
+  const sc=verb==="answer"&&toSous(j);
+  if(!sc&&j.waits&&j.waits.for==="refine"&&!sureRefine.has(id)){sureRefine.add(id);toast(`This goes to intake as ${j.num}'s refined ticket. To refine it with you first, start Sous-chef: kitchen sous-chef.`,"Send anyway",()=>send(id));return}
   sureRefine.delete(id);
   clearDraft(id);
   const d=details[id];
   /* ADR 0045: from an agent's conversation, a steer goes to that agent (`to`: its session). */
   const cr=verb==="steer"&&open===id?runIn(j):null,to=cr?cr.key:undefined;
   if(d&&open===id){const evs=cr?cr.evs:(d.tl.at(-1)||{}).evs;if(evs){evs.push({c:"you",t:text,at:new Date().toISOString(),kind:verb,status:"Sending…",...(to?{to}:{})});if(tab==="activity")renderPanel()}}
-  const r=await post(verb,verb==="follow-up"?{id:j.id,text,reopen:true}:verb==="answer"&&j.diag&&j.diag.kind==="merge"?{id:j.id,text,to:"build"}:{id:cr&&cr.job?cr.job:j.id,text,...(to?{to}:{})});
+  const r=await post(verb,sc?{id:j.id,text,to:"sous-chef"}:verb==="follow-up"?{id:j.id,text,reopen:true}:verb==="answer"&&j.diag&&j.diag.kind==="merge"?{id:j.id,text,to:"build"}:{id:cr&&cr.job?cr.job:j.id,text,...(to?{to}:{})});
   if(r.ok&&verb==="follow-up")asking.delete(id);
   if(!r.ok){drafts[id]=text;$$(`textarea[data-draft="${id}"]`).forEach(o=>o.value=text);grow();nope(id);toast(said(r.lines)||"Not sent")}
-  else{if(open!==id){expanded=null;toast(verb==="steer"?`Sent to ${agent(j)} on ${j.num}`:verb==="answer"?`Answer sent to ${j.num}`:`${j.num} reopened for another round`,"View",()=>openJob(id))}}
+  else{if(open!==id){expanded=null;toast(verb==="steer"?`Sent to ${agent(j)} on ${j.num}`:sc?`Sent to Sous-chef`:verb==="answer"?`Answer sent to ${j.num}`:`${j.num} reopened for another round`,"View",()=>openJob(id))}}
   refreshSoon();
 }
 function nope(id){$$(`[data-cmp="${id}"]`).forEach(f=>{f.classList.remove("nope");void f.offsetWidth;f.classList.add("nope")})}
@@ -1703,8 +1727,8 @@ function propHTML(p){
   const un=p.verdict==="unclear",on=picked.has(p.id),ex=oOpen===p.id,ed=oEdit===p.id;
   const lead=un?`<span class="olead"><span class="gl" title="Needs refining with you first">${S.wait}</span></span>`:`<span class="olead"><input type="checkbox" class="ck" data-oact="pick" data-pid="${p.id}" aria-label="Select ${esc(p.title)}" ${on?"checked":""}></span>`;
   const ttl=ed?`<div class="oedit"><input id="oTt" value="${esc(p.title)}" aria-label="Title"></div>`:`<div class="ttl">${esc(p.title)}${p.edited?`<span class="ed">edited</span>`:""}</div>`;
-  const cmd="/kitchen refine "+p.id;
-  const line=un?`<div class="oline">${srcChips(p)}</div><div class="wt"><div class="wh">Refine with you <i>· unclear</i></div><ul>${(p.questions||[]).map(q=>`<li>${esc(q)}</li>`).join("")}</ul><div class="cmd"><code>${esc(cmd)}<button type="button" class="ib" data-act="copy-cmd" data-cmd="${esc(cmd)}" title="Copy ${esc(cmd)}" aria-label="Copy ${esc(cmd)}">${I.copy}</button></code><span>Run in Claude Code or Codex</span></div></div>`
+  const cmd="refine "+p.id;
+  const line=un?`<div class="oline">${srcChips(p)}</div><div class="wt"><div class="wh">Refine with you <i>· unclear</i></div><ul>${(p.questions||[]).map(q=>`<li>${esc(q)}</li>`).join("")}</ul><div class="cmd"><code>${esc(cmd)}<button type="button" class="ib" data-act="copy-cmd" data-cmd="${esc(cmd)}" title="Copy ${esc(cmd)}" aria-label="Copy ${esc(cmd)}">${I.copy}</button></code><span>Ask Sous-chef in its terminal (kitchen sous-chef)</span></div></div>`
     :`<div class="oline">${srcChips(p)}<span class="evd ${p.ev&&/^(Reproduced|Found)/.test(p.ev.line)?"":"q"}">${p.ev&&/^(Reproduced|Found)/.test(p.ev.line)?OI.check:""}<span>${esc(p.ev?p.ev.line:"")}</span></span></div>`;
   const acts=`<span class="oacts"><button class="btn sm ghost" data-oact="hold" data-pid="${p.id}" title="Keep it, out of the way">Hold</button>${un?"":`<button class="btn sm ghost" data-oact="edit" data-pid="${p.id}">Edit</button>`}<button class="btn sm ghost warn" data-oact="remove" data-pid="${p.id}">Remove</button></span>`;
   return `<div class="orw ${on?"picked":""} ${ex?"open":""} ${oFresh.has(p.id)?"in":""}" id="o-${p.id}">
@@ -1856,6 +1880,12 @@ $$(".nav[data-osec]").forEach(b=>b.addEventListener("click",()=>goOuter(b.datase
 /* ───────── models (ADR 0023): the orchestrator line says the tool and each lane's model; a click changes them ───────── */
 const TOOLN={claude:"Claude Code",codex:"Codex"};
 let MODELS=null,mAt=0;
+/* ADR 0046: Sous-chef in the footer: watching or not, its last note on this repo's jobs, and what it spent (no limit). */
+function sousLine(){const c=snap&&snap.sousChef;if(!c)return "";
+  const spent=`$${c.today.toFixed(2)} today`;
+  if(c.running&&!c.responding)return `<span class="sc off" title="${esc(c.text)}"><span class="pulse"></span>Sous-chef is not responding: no output since it was woken · ${spent}</span><br>`;
+  return c.running?`<span class="sc" title="${esc(c.text)}"><span class="pulse"></span>Sous-chef is watching${c.lastNote?` · last note ${short(since(c.lastNote))} ago`:""} · ${spent}</span><br>`
+    :`<span class="sc off" title="${esc(c.text)}"><span class="pulse"></span>Sous-chef is not running: <span class="mono">kitchen sous-chef</span> starts it${c.total?` · ${spent}`:""}</span><br>`}
 function modelLine(){if(!snap||!snap.models||!snap.models.length)return "";
   return `<button type="button" class="mline" data-mline aria-haspopup="dialog" aria-expanded="${!$("#mpop").hidden}" title="Each lane's model: change one">${esc(TOOLN[snap.tool]||snap.tool||"")} · ${snap.models.map(m=>`${esc(m.lane)} <b>${esc(m.model)}</b>`).join(" · ")}</button> · `}
 async function modelsPop(show){const p=$("#mpop");show=show===undefined?p.hidden:show;p.hidden=!show;$$("[data-mline]").forEach(b=>b.setAttribute("aria-expanded",String(show)));if(!show)return;

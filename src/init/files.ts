@@ -46,6 +46,7 @@ export const GITIGNORE = [
   ".kitchen/doctor/",
   ".kitchen/ledger.jsonl",
   ".kitchen/run.json",
+  ".kitchen/run-stopped.json",
   ".kitchen/run.log",
   ".kitchen/run*.jsonl",
   ".kitchen/orchestrator.json",

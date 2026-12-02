@@ -65,6 +65,9 @@ export const ACTIONS: Record<string, (repo: string, b: Body, out: Out) => Promis
   },
   answer: (repo, b, out) => {
     const id = idOf(b);
+    // ADR 0046 §6: an answer to Sous-chef (its question, or a ticket it refines with you) goes on the job's thread for
+    // it to read as an event; the job doesn't move.
+    if (b.to === "sous-chef") return control.tellSousChef(repo, id, textOf(b), out);
     const j = findJob(repo, id);
     if (j.stage !== "needs-info" && j.stage !== "needs-human") {
       out(`${j.id}  is ${j.stage}: it is not waiting for an answer`);
@@ -193,7 +196,8 @@ export async function act(repo: string, name: string, body: Body): Promise<Actio
   if (!f) throw new BadRequest(`no action ${name}`);
   try {
     const ok = (await f(repo, body, out)) === 0;
-    if (ok && WAKES.has(name)) await wake(repo, lines, { start: starter ?? startOrchestrator });
+    // ADR 0046: an answer to Sous-chef moves no job, so it wakes no run (Sous-chef acts on it).
+    if (ok && WAKES.has(name) && !(name === "answer" && body.to === "sous-chef")) await wake(repo, lines, { start: starter ?? startOrchestrator });
     return { ok, lines };
   } catch (e) {
     if (e instanceof BadRequest) throw e;

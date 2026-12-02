@@ -1,6 +1,6 @@
 // ADR 0020: a ticket refined with its author before it is built. Intake (unattended) only flags it: `DECISION: REFINE`
 // moves the job to needs-info, marked `waits: refine`. `kitchen refine <id>` writes a brief for a session with the
-// person in it (the /kitchen skill in Claude Code or Codex): grill the ticket one question at a time, agree a refined
+// person in it (ADR 0046: Sous-chef, in its terminal): grill the ticket one question at a time, agree a refined
 // ticket, then `kitchen feedback` sends it back to intake as the author's own words. Lane agents never grill. A ticket
 // split into slices is filed by Kitchen, from intake's `## Later slices` (jobs.ts), never by the session.
 import fs from "node:fs";
@@ -46,7 +46,7 @@ export function refineQuestion(job: Pick<Job, "id">, reason: RefineReason, items
     `Refine with you (${reason}): ${REFINE_WHY[reason]}.`,
     ...items.map((x) => `- ${x}`),
     "",
-    `Refine it in Claude Code or Codex: \`/kitchen refine ${numOf(job.id)}\`. Or answer here.`,
+    `Sous-chef refines ${numOf(job.id)} with you in its terminal (\`kitchen sous-chef\`). Or answer here.`,
   ].join("\n");
 }
 

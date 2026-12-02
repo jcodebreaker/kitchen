@@ -44,15 +44,15 @@ export function statusLine(j: Job, jobDir: string): string {
   return `${j.id.padEnd(28)} ${j.title.slice(0, 34).padEnd(34)} ${stageLabel(j).padEnd(16)} round ${roundsUsed(j)}/${j.roundLimit}  moved ${ago(j.updatedAt)}${streams}${merged ? `  ${merged}` : ""}${report}`;
 }
 
-/** The orchestrator in one line: `kitchen run`'s session, or the last `kitchen job next` of an in-session one. */
+/** The orchestrator in one line: `kitchen run`'s session, or when its last plan was. */
 export function orchestratorLine(repo: string): string {
   const r = liveRun(repo);
   if (r) return `orchestrator: running (kitchen run, pid ${r.pid}, log ${r.log})`;
   try {
     const h = JSON.parse(fs.readFileSync(heartbeatFile(repo), "utf8")) as { at: string };
-    return `orchestrator: last seen ${ago(h.at)} (kitchen run, or /kitchen run in Claude Code, works the queue)`;
+    return `orchestrator: last seen ${ago(h.at)} (kitchen run works the queue; kitchen sous-chef keeps it going)`;
   } catch {
-    return "orchestrator: not running (kitchen run, or /kitchen run in Claude Code)";
+    return "orchestrator: not running (kitchen run, or kitchen sous-chef to keep it going)";
   }
 }
 

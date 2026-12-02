@@ -6,6 +6,9 @@
 // stdin, and marks it read when the session replays it. Every other message, and one whose target ended or can't take
 // live input (Codex), is read `via: "next-role"`: `kitchen job start` quotes the unread messages into the next lane's
 // brief as operator notes. Every write rewrites the file atomically under a file lock.
+//
+// ADR 0046: Sous-chef writes here too (`who: "sous-chef"`, its directions to a builder), and a person's answer to
+// Sous-chef (from the dashboard's Needs-you row) is `to: "sous-chef"`: no lane reads it; Sous-chef's host does.
 import fs from "node:fs";
 import path from "node:path";
 import { withFileLock } from "../lock.ts";
@@ -15,9 +18,12 @@ import { writeAtomic } from "./store.ts";
 export const MAX_MESSAGE = 4000;
 
 export type MessageKind = "steer" | "answer" | "follow-up";
+/** ADR 0046: the `to` of a person's answer to Sous-chef (its question, or a ticket it refines with them). */
+export const SOUS_CHEF = "sous-chef";
 export type Message = {
   id: string;
-  who: "you";
+  /** The person, or Sous-chef giving a builder directions (ADR 0046). */
+  who: "you" | "sous-chef";
   kind: MessageKind;
   text: string;
   at: string;
@@ -25,9 +31,9 @@ export type Message = {
   /** The role that read it. */
   by?: string;
   readAt?: string;
-  /** How it is (to be) read: live by the running session it is `to`, or quoted in the next lane's brief. */
-  via?: "next-role" | "live";
-  /** ADR 0045: the lane session it was sent to (its key, `<job>/m<moves>/<lane>/<t0>`). */
+  /** How it is (to be) read: live by the running session it is `to`, quoted in the next lane's brief, or by Sous-chef. */
+  via?: "next-role" | "live" | "sous-chef";
+  /** ADR 0045: the lane session it was sent to (its key, `<job>/m<moves>/<lane>/<t0>`); ADR 0046: or SOUS_CHEF. */
   to?: string;
   /** The stage the job was in when it was sent. */
   stage?: string;
@@ -69,26 +75,32 @@ export function checkText(text: string): { text: string } | { refused: string } 
   return { text: t };
 }
 
-export async function addMessage(jobDir: string, m: { kind: MessageKind; text: string; stage?: string; to?: string; now?: Date }): Promise<Message> {
+export async function addMessage(
+  jobDir: string,
+  m: { kind: MessageKind; text: string; stage?: string; to?: string; who?: Message["who"]; now?: Date },
+): Promise<Message> {
   const at = (m.now ?? new Date()).toISOString();
   return rewrite(jobDir, (ms) => {
     const msg: Message = {
       id: `m${ms.length + 1}`,
-      who: "you",
+      who: m.who ?? "you",
       kind: m.kind,
       text: m.text,
       at,
       status: "sent",
       stage: m.stage,
-      ...(m.to ? { to: m.to, via: "live" as const } : {}),
+      ...(m.to ? { to: m.to, via: m.to === SOUS_CHEF ? ("sous-chef" as const) : ("live" as const) } : {}),
     };
     ms.push(msg);
     return msg;
   });
 }
 
-/** Messages no lane agent has read yet, oldest first. */
-export const unreadMessages = (jobDir: string) => readMessages(jobDir).filter((m) => m.status === "sent");
+/** Messages no lane agent has read yet, oldest first. ADR 0046: an answer to Sous-chef is Sous-chef's, never a lane's. */
+export const unreadMessages = (jobDir: string) => readMessages(jobDir).filter((m) => m.status === "sent" && m.to !== SOUS_CHEF);
+
+/** ADR 0046: the person's answers to Sous-chef that its host hasn't handed it yet, oldest first. */
+export const unreadForSousChef = (jobDir: string) => readMessages(jobDir).filter((m) => m.status === "sent" && m.to === SOUS_CHEF);
 
 /** ADR 0045: the unread messages sent to one lane session, oldest first. */
 export const unreadTo = (jobDir: string, key: string) => unreadMessages(jobDir).filter((m) => m.to === key);
@@ -110,9 +122,9 @@ export function deliveryOf(
  * Pure, ADR 0045: a message as a running session reads it on its stdin. The person's words are quoted; the frame keeps
  * the agent inside its ticket and ending on its lane's line (the last words Kitchen reads when the session ends).
  */
-export function liveText(text: string): string {
+export function liveText(text: string, who: Message["who"] = "you"): string {
   return [
-    "The person running Kitchen sent you this message while you work (quoted below). If it asks something, answer in a line or two. If it corrects or steers your work within this ticket, follow it. If it asks for something the ticket doesn't cover, don't do it: say it becomes a new ticket. Then carry on with your brief, and end as it says, with the one line your role asks for.",
+    `${who === "sous-chef" ? "Sous-chef, who keeps Kitchen's jobs moving for the person running Kitchen," : "The person running Kitchen"} sent you this message while you work (quoted below). If it asks something, answer in a line or two. If it corrects or steers your work within this ticket, follow it. If it asks for something the ticket doesn't cover, don't do it: say it becomes a new ticket. Then carry on with your brief, and end as it says, with the one line your role asks for.`,
     "",
     text.replace(/^/gm, "> "),
   ].join("\n");
@@ -136,8 +148,9 @@ export async function markRead(jobDir: string, ids: string[], by: string, via: M
  * the build, QA and review briefs: instructions to respect within the ticket, so a later lane neither undoes nor blocks
  * what the person asked for. Anything that widens the ticket is a new ticket.
  */
-export function personSaid(ms: Pick<Message, "text" | "at" | "kind">[]): string {
-  const steers = ms.filter((m) => m.kind === "steer");
+export function personSaid(ms: (Pick<Message, "text" | "at" | "kind"> & { who?: Message["who"] })[]): string {
+  // ADR 0046: Sous-chef's directions are for the builder it wrote to, not the person's own words.
+  const steers = ms.filter((m) => m.kind === "steer" && m.who !== "sous-chef");
   if (!steers.length) return "";
   return [
     "## What the person told this job's agents",

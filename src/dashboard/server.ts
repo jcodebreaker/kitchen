@@ -31,6 +31,7 @@ import path from "node:path";
 import { loadConfig } from "../config.ts";
 import { JOB_ID, jobDirOf, scanJobs } from "../engine/store.ts";
 import { type Listing, listModels } from "../models/models.ts";
+import { withoutSousChef } from "../run/orchestrator.ts";
 import { KITCHEN_VERSION, staleWatch } from "../version.ts";
 import { act, BadRequest } from "./actions.ts";
 import { branchesOf } from "./branches.ts";
@@ -349,7 +350,7 @@ export async function restartDashboard(
     return 1;
   }
   const node = [...(o.execArgv ?? process.execArgv), o.cli];
-  const env = { ...process.env, KITCHEN_HOME: home };
+  const env = { ...withoutSousChef(process.env), KITCHEN_HOME: home };
   fs.mkdirSync(home, { recursive: true });
   // This build's dashboard must load before the old one goes.
   const can = spawnSync(process.execPath, [...node, "dashboard", "--check"], { encoding: "utf8", env, cwd: priv ? served : home, timeout: 60_000 });
@@ -429,5 +430,16 @@ export async function serveDashboard(
   }
   const a = s.address();
   print(`dashboard: http://127.0.0.1:${typeof a === "object" && a ? a.port : port}/${key ? `#${key}` : ""}  (this machine only; Ctrl-C stops it)`);
+  // ADR 0046 §6: a job still waiting on the person 30 minutes after they were told gets its one reminder, from
+  // whichever long-lived Kitchen process looks first (this one, or Sous-chef's host). Each job remembers it was sent.
+  const { remind } = await import("../sous-chef/notify.ts");
+  const t = setInterval(() => {
+    for (const r of o.private ? [repo] : readRepos(o.file).repos.map((x) => x.path))
+      try {
+        remind(r);
+      } catch {}
+  }, 60_000);
+  t.unref();
+  s.once("close", () => clearInterval(t));
   return s;
 }

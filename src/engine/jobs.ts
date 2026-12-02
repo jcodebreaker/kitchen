@@ -1,5 +1,5 @@
 // `kitchen job …` (ADR 0016 §1): the verbs the orchestrator moves jobs with. Kitchen stays the single writer of job
-// state; the orchestrator (the `/kitchen run` session) only calls these, and a lane agent only writes its files.
+// state; the orchestrator (`kitchen run`'s scheduler) only calls these, and a lane agent only writes its files.
 //
 //   next [--json] [--restart-stranded]   the next wave (plan.ts): which lanes to start now, what waits and why
 //   start <id> <lane> [--restart]        open a lane: the worktree (build), the brief, the agent's prompt and model
@@ -27,6 +27,7 @@ import { KITCHEN_VERSION } from "../version.ts";
 import { retested } from "./checked.ts";
 import { CONFIRM_KEY, clarificationsSection, questionsAsked, readRounds, recordQuestion } from "./clarify.ts";
 import { clearControl, fileSlices, fileTicket, moveJob, readControl } from "./control.ts";
+import { failureOf } from "./diagnose.ts";
 import { branchExists, diffSize, git, gitOut, revParse } from "./git.ts";
 import {
   blockedOf,
@@ -71,6 +72,7 @@ import {
   VERIFIED_WORDS,
 } from "./machine.ts";
 import { markRead, operatorNotes, personSaid, readMessages, unreadMessages } from "./messages.ts";
+import { readNotes } from "./notes.ts";
 import { afterSection, queueSection } from "./others.ts";
 import { type Plan, planWave, waitsFor } from "./plan.ts";
 import { confirmQuestion, numOf, refineQuestion } from "./refine.ts";
@@ -119,9 +121,6 @@ export const MAX_TRIES = 3;
 /** The orchestrator's heartbeat: the last `kitchen job next`. The dashboard reads it. */
 export const heartbeatFile = (repo: string) => path.join(kitchenDir(repo), "orchestrator.json");
 
-/** ADR 0030 §3: how long an in-session orchestrator's last wave counts as working the queue (a lane's timeout). */
-export const IN_SESSION_MS = 15 * 60_000;
-
 type Heartbeat = { at: string; pid?: number; drained?: boolean; by?: "run" };
 export const readHeartbeat = (repo: string): Heartbeat | null => {
   try {
@@ -131,38 +130,17 @@ export const readHeartbeat = (repo: string): Heartbeat | null => {
   }
 };
 
-/** ADR 0030 §3: an in-session orchestrator's work: `kitchen job start` and `finish` from its session say it lives. */
+/** The last wave's heartbeat: `kitchen run`'s plans write it (the dashboard says when the queue last drained). */
 export function beat(repo: string, o: { drained?: boolean; by?: "run" } = {}) {
   fs.mkdirSync(kitchenDir(repo), { recursive: true });
   const h: Heartbeat = { at: new Date().toISOString(), pid: process.ppid, drained: !!o.drained, ...(o.by ? { by: o.by } : {}) };
   writeAtomic(heartbeatFile(repo), JSON.stringify(h));
 }
 
-/** ADR 0030 §3: a lane opened without a session (a subagent's) is alive while its activity stream grew this lately. */
-export const LANE_QUIET_MS = 10 * 60_000;
-
-/**
- * ADR 0030 §3: an open lane with no session of Kitchen's (an in-session orchestrator's subagent) still works: its
- * activity stream, which the activity hook appends to on each of its tool calls (hooks/activity.py), or the lane's
- * opening, is younger than LANE_QUIET_MS. However long that orchestrator's wave takes.
- */
-export function laneBusy(repo: string, j: Job, now = Date.now()): boolean {
-  if (!j.running) return false;
-  // Its orchestrator planned, opened or finished something lately (dashboard/data.ts reads it the same way).
-  const h = readHeartbeat(repo);
-  if (h && h.by !== "run" && now - Date.parse(h.at) < IN_SESSION_MS) return true;
-  let last = Date.parse(j.running.at);
-  if (j.running.stream)
-    try {
-      last = Math.max(last, fs.statSync(path.join(jobDirOf(repo, j.id), j.running.stream)).mtimeMs);
-    } catch {}
-  return now - last < LANE_QUIET_MS;
-}
-
 /**
  * The next wave. `restartStranded`: lanes left open are started again, but never one whose session (`kitchen run`
- * started it) still lives (ADR 0030 §3). `by: "run"`: `kitchen run`'s scheduler plans it; then a lane opened without a
- * session (an in-session orchestrator's subagent) is left alone while it still works (laneBusy).
+ * started it) still lives (ADR 0030 §3). ADR 0046 §10: in-session orchestrators are retired, so a lane open with no
+ * session of Kitchen's (opened by hand) is stranded too. `by: "run"`: `kitchen run`'s scheduler plans it.
  */
 export async function next(
   repo: string,
@@ -187,7 +165,7 @@ export async function next(
     if (!o.restartStranded) return false;
     // A run's claim before its session started: stranded once that run is gone.
     if (ses?.pending) return !lockOwner(path.join(kitchenDir(repo), "run.lock"));
-    return ses ? !ses.ended && !ownerAlive(ses) : o.by !== "run" || !laneBusy(repo, j);
+    return ses ? !ses.ended && !ownerAlive(ses) : true;
   };
   const plan = {
     ...planWave(jobs, { parallel: cfg.parallel, restartStranded: stranded, paused, target: (j) => targetOf(cfg, j) }),
@@ -2186,5 +2164,45 @@ export function show(repo: string, id: string): Record<string, unknown> {
     check: job.check ?? null,
     unread: unreadMessages(dir).length,
     report: fs.existsSync(path.join(dir, "report.html")) ? path.join(dir, "report.html") : null,
+    // ADR 0046: what failed in three lines (diagnose.ts), the review findings the person overruled, and the notes.
+    diagnosis:
+      failureOf(
+        dir,
+        job,
+        (() => {
+          try {
+            return loadConfig(repo);
+          } catch {
+            return undefined;
+          }
+        })(),
+      ) ?? null,
+    overruled: job.overruled ?? [],
+    notes: readNotes(dir),
   };
+}
+
+/**
+ * ADR 0046 §4: the person overruled every finding this round's review blocked on (`kitchen job overrule`), and the job
+ * is back at review with no lane open: it goes on as if that review had passed. Its notes that didn't block go to the
+ * inbox, and the merge or the hold follows, as after a passing review.
+ */
+export async function letThrough(repo: string, id: string): Promise<Finished | { refused: string }> {
+  const cfg = loadConfig(repo);
+  const job = findJob(repo, id);
+  if (job.stage !== "review" || job.running) return { refused: `${job.id} is ${job.stage}${job.running ? " with a lane open" : ""}: nothing to let through` };
+  const head = await revParse(repo, job.branch);
+  if (!head) return { refused: `${job.id} has no branch ${job.branch}` };
+  const rv = readReview(jobDirOf(repo, job.id), job.round);
+  if ("findings" in rv)
+    await addFindings(
+      repo,
+      reviewFindings(
+        job.id,
+        job.round,
+        rv.findings.filter((f) => !f.blocks),
+      ),
+    );
+  await updateJob(repo, job.id, (j) => ({ ...j, reviewed: { head, round: j.round } }));
+  return mergeOrHold(repo, cfg, findJob(repo, job.id), head);
 }

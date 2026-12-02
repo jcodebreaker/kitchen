@@ -264,6 +264,11 @@ export type Job = {
   streams?: { ids: string[]; phase: "build" | "join" | "joined"; joins?: number };
   /** ADR 0047: why intake's `## Work streams` wasn't used: the job is one stream. */
   streamsNote?: string;
+  /**
+   * ADR 0046 §4: review findings the person let through (`kitchen job overrule`), each with their own words: QA no
+   * longer checks them and later reviews don't block on them again.
+   */
+  overruled?: { finding: string; person: string; at: string }[];
   /** Side effects done once (a PR opened): keys. */
   filed: string[];
   startedAt: string;

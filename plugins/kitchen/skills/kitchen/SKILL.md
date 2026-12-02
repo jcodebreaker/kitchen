@@ -1,15 +1,16 @@
 ---
 name: kitchen
-description: "Drive Kitchen, the software factory in this repo: set it up (init), file tickets, run the queue as its orchestrator (/kitchen run: waves of intake, build, QA and review agents, merging passing jobs into staging), check status, answer jobs, refine an unclear ticket with the user (/kitchen refine), approve intake's criteria, steer, pause or stop a job, sweep or maintain its verify map. Use when the user mentions Kitchen or /kitchen, asks to turn a request into a reviewed change, to queue or run work, or to see job status."
+description: "Drive Kitchen, the software factory in this repo: set it up (init), file tickets, start the queue (kitchen run) or Sous-chef (kitchen sous-chef, the always-on teammate that keeps jobs moving and refines unclear tickets with the user), check status, answer jobs, approve intake's criteria, steer, pause or stop a job, sweep or maintain its verify map. Use when the user mentions Kitchen or /kitchen, asks to turn a request into a reviewed change, to queue or run work, or to see job status."
 ---
 
 # /kitchen
 
 Kitchen turns tickets into reviewed changes merged into a `staging` branch. You map what the user says onto
-`kitchen` commands, run them, and relay their one-line outputs. `kitchen run` (the CLI) is how the queue runs
-headless, by default: Kitchen itself plans the waves and starts one agent session per lane. When the user says
-**run** (or `/kitchen run`) in this session, you become the orchestrator here, so they can watch it live: see
-Running the queue.
+`kitchen` commands, run them, and relay their one-line outputs. `kitchen run` (the CLI) is how the queue runs:
+Kitchen itself plans the waves and starts one agent session per lane. `kitchen sous-chef` is the user's always-on
+teammate for every repo on their dashboard: it keeps `kitchen run` alive, restarts stuck lanes, explains failures,
+refines unclear tickets with the user in its own terminal, and asks before anything risky. You never work the queue
+yourself in this session.
 
 This skill comes from the Kitchen plugin, for devkitchen 0.1.0. The plugin has no pinned package yet, so
 never run Kitchen through `npx`. Find how to run it once per session, from the repo root:
@@ -31,9 +32,9 @@ Run every command below from the repo root. (This plugin's skill is `/kitchen:ki
 | "check X every day", "run that check nightly" | `kitchen ticket --check --every day "<the check>"` (hour, 2h, 30m…); `--every off "<the same text>"` removes it; `kitchen schedules` lists them |
 | "promote 006", "keep that harness after all" (a job `kitchen status` shows `Verified · not merged`) | `kitchen promote <id>`: Review, the merge check, then the merge into its target (or its PR) |
 | work aimed at another branch: "do X on feature/checkout", "this goes into release/2.1" | `kitchen ticket --into <branch> "<the request>"`: the job starts from that branch and merges into it, not staging. The branch must exist (Kitchen never creates it); with `staging.merge: kitchen` the base branch, main and master are refused |
-| `run`, start, "go", work the queue, or your prompt is `/kitchen run` | be the orchestrator yourself, in this session: Running the queue, below. Never call `kitchen run` for this: that starts Kitchen's own headless run beside you. When `kitchen status` shows an orchestrator already running, say Kitchen is working the queue and don't start another |
-| what's happening, status, progress | `kitchen status`; when a job shows `needs-info(refine: …)`, offer to refine it with them (see Refining a ticket) |
-| "refine 004", "let's clarify 004", or your prompt is `/kitchen refine 004` | Refining a ticket, below |
+| `run`, start, "go", work the queue, or your prompt is `/kitchen run` | the user starts Sous-chef in a terminal of their own: `kitchen sous-chef` (it keeps the queue moving and talks to them there); or, without it, `kitchen run --detach`. When `kitchen status` shows an orchestrator already running, say Kitchen is working the queue and don't start another. Never work the queue yourself in this session |
+| what's happening, status, progress | `kitchen status`; `kitchen sous-chef --status` says whether Sous-chef watches |
+| "refine 004", "let's clarify 004", or your prompt is `/kitchen refine 004` | Unclear tickets, below |
 | "approve 004", "the criteria are fine" | `kitchen approve <id>` (only a job shown `needs-info(confirm: …)`) |
 | tell a job something: "tell 005 to keep the diff small" | `kitchen steer <id> "<their words>"` |
 | "hold 005", "pause it after this step" | `kitchen pause <id>` |
@@ -83,52 +84,14 @@ in (a switcher, top left). Never start a second one for another repo:
 - `--private` is only for a throwaway copy you made yourself (a test run), so it stays off the user's list: stop
   it when you are done.
 
-## Running the queue (you are the orchestrator)
+## Sous-chef
 
-This is `/kitchen run` in a session the user opened, for watching the work live. The headless default is the CLI,
-`kitchen run`: Kitchen runs this same loop in code, with one agent session per lane, and finishes each lane the
-moment its agent ends (ADR 0030). Here, you run the queue in this session. You **never** do product work yourself and you **never** edit
-`.kitchen/jobs/`, `job.json`, the job branches or `staging` by hand: you start one agent per lane and move jobs
-only through `kitchen job` verbs, which refuse any illegal move. The Agent tool is how you start a lane agent.
-
-**Loop** (repeat until the plan says `drained`):
-
-1. `kitchen job next --json` (the **first** call of a run: add `--restart-stranded`, which hands back lanes an
-   earlier session left open). It returns `start` (lanes to open now: every job in intake, then downstream first;
-   a lane is intake, build, qa, review or **regress**, the short pass that drives the features a job touches on
-   the job's target with the job merged, before Kitchen merges it), `running`, `held` (each
-   with why: a job it names on its `AFTER:` line, or no room; jobs touching the same files run side by side) and
-   `you` (jobs waiting on the person, a PR waiting for review on GitHub among them), and `prs`: what became of open
-   PRs since the last look (merged, closed, the merge check re-run because the target moved). Tell the user the wave
-   in one line.
-2. For **every** entry in `start`, in parallel:
-   - `kitchen job start <id> <lane> --json` (`--restart` when the entry says `restart`). It prepares the job's
-     worktree and brief, hands over the person's unread messages, and returns `{ prompt, model, cwd, brief, key }`, or
-     `refused` / `parked` (say why and skip it).
-   - Spawn one Agent with exactly that `prompt`, and `model` set to the returned model, in the foreground (never
-     `run_in_background`): parallel lanes are several Agent calls in one message. Never end your turn while a lane
-     agent is still running: ending your turn leaves its lane unfinished until you are back. Use one agent per lane per
-     job: never reuse one, never give one two jobs, never do a lane yourself.
-3. When an agent returns, run `kitchen job finish <id> --key <key> --json` for its job, at once (`key` is what its
-   start returned: a lane another run opened since is refused, untouched). Kitchen reads the files the lane left (intake.md, the commits, the QA verdict, evidence and map updates, review.json, the regress verdict),
-   runs the checks itself, merges into the job's target (staging unless its ticket named one) when review passes and
-   the features the merge touches still work (or opens a regress lane to drive them first; with `staging.merge: pr`
-   it opens the PR for a person instead), and moves the job, or refuses and says why (the lane runs again in the next wave;
-   three refusals go to a person). Relay its `line`. Never argue with a refusal and never write the lane's files
-   yourself.
-4. Between waves, read nothing else: steering reaches the next agent through `kitchen job start`. Then go to 1.
-
-A check (ADR 0028) goes intake → qa → done: its QA lane drives the target's tip as it is, and finishing it
-proposes each problem it found in the inbox. A `KEEP: no` job stops at done after QA, "Verified · not merged",
-until the user runs `kitchen promote`. Neither needs anything else from you: start the lanes `next` lists.
-
-When the plan is `drained`, report: what merged and into which branch (with the short shas), what each check found (its result words and the
-proposals), what was verified and not merged, which PRs wait for
-review (with their links), what stopped at Ready and why, and what needs the user (`kitchen status`). Then stop: start nothing more and leave nothing running (in a session the user opened themselves, Kitchen won't end it for you). Never merge `staging` into the base branch or main,
-never push either: that is the user's.
-
-If `kitchen job start` or `finish` fails with an error (not a refusal), show its last line and stop the run.
-If the user asks you to stop the run, finish the agents in flight (`kitchen job finish` each) and stop.
+`kitchen sous-chef` is a long-lived process the user runs in a terminal of their own (it is that terminal). It
+watches every repo on the dashboard, keeps `kitchen run` going, restarts a lane that went quiet or crashed, gives
+builders clearer directions, files a new ticket when a steer widens a job, and leaves a note on the job for each.
+It asks the user before letting through work review blocked, or giving up on a job, and it never merges. When the
+user wants it, tell them to run `kitchen sous-chef` in a terminal and talk to it there; don't start it in the
+background from this session.
 
 ## The verify map
 
@@ -150,26 +113,14 @@ each one agent you start like a lane agent:
 
 Suggest `kitchen verify maintain` when the user asks about a stale map, or after many merges since the last one.
 
-## Refining a ticket
+## Unclear tickets
 
-Intake sends a ticket to be refined with the user when a short answer won't do: it can be read more than one way,
-it is too big for one job, a bug has no way to see it, or its words mean something else in the code. `kitchen
-status` shows the job as `needs-info(refine: <reason>)`. Lane agents never ask; you do it here, with the user.
-
-1. `kitchen refine <id>`. It writes a brief (the ticket, intake's readings, earlier answers, the verify map's
-   features, the repo's glossary and ADRs) and prints its path. Read it all.
-2. Follow its steps: `grill-with-docs` when you have it (else `grilling` with `domain-modeling`, else by hand),
-   **one question per turn**, each with your recommended answer. Look in the code before asking.
-3. Never invent an answer or answer for the user: what they haven't said stays open.
-4. End with the refined ticket in the brief's shape. Show it and ask whether to send it. Only after a yes:
-   `kitchen feedback <id> "<the refined ticket>"`. For a ticket that is more than one job, list the slices in the
-   refined ticket; Kitchen files the later ones as their own tickets. Don't `kitchen ticket` them yourself.
-5. Offer to run the queue.
-
-An unclear proposal in the outer loop (`/kitchen refine p4`, a `p` id): the same conversation, from the proposal
-(`kitchen inbox list --json`: its title, text, questions and the reports it covers). After the user's yes:
-`kitchen inbox edit <p> --title "…" --text "<the refined ticket>"`, then `kitchen inbox verdict <p> propose`. It
-then waits in Proposed for the user to run it.
+Intake sends a ticket to be refined with the user when a short answer won't do (`kitchen status` shows
+`needs-info(refine: <reason>)`). Sous-chef does that conversation with them in its terminal, one question at a time,
+and sends the refined ticket back (`kitchen refine <id>` writes the brief it follows). When Sous-chef isn't running,
+tell the user to start it (`kitchen sous-chef`). A short answer they already have goes with
+`kitchen feedback <id> "<their answer>"`. An unclear proposal in the outer loop (`p4`): the user asks Sous-chef
+"refine p4" in its terminal.
 
 A job shown `needs-info(confirm: …)` waits for the user to approve intake's criteria (`intake.confirm` in
 `kitchen.yaml`): show the user its `criteria` and `leftOut` from `kitchen job show <id> --json`, then on their
@@ -199,7 +150,8 @@ When the user wants a source (`/kitchen sources`, "watch issues labelled bug", "
 
 ## Talking to a job
 
-`kitchen steer` is for a job in a lane or paused: the orchestrator hands it to the job's next agent. A job that
+`kitchen steer` is for a job in a lane or paused: the job's next agent reads it (`--to build` reaches the builder
+working now). A job that
 needs the user (`needs-info`, `needs-human`) takes `kitchen feedback`; a ready or merged job takes `kitchen
 feedback` as a follow-up (another round). `pause` lets the current lane finish; `stop` parks it now and the lane's
 result is dropped.
