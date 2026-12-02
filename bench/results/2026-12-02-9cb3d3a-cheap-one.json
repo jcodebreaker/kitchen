@@ -1,0 +1,103 @@
+{
+  "date": "2026-12-02",
+  "mode": "real",
+  "kitchen": "9cb3d3a",
+  "preset": "cheap",
+  "arm": "one",
+  "models": {
+    "intake": "haiku",
+    "build": "sonnet",
+    "qa": "haiku",
+    "review": "haiku",
+    "regress": "haiku"
+  },
+  "fixture": "e-library",
+  "maxUsd": 10,
+  "summary": {
+    "tickets": 1,
+    "oraclePass": 0,
+    "readyCorrect": 0,
+    "merged": 1,
+    "needsYou": 0,
+    "rounds": 1,
+    "catchUps": 0,
+    "wallSecs": 227,
+    "runSecs": 225,
+    "usd": 0.1302,
+    "runExit": 0,
+    "timedOut": false,
+    "vacuousOracles": []
+  },
+  "tickets": [
+    {
+      "key": "reports",
+      "kind": "feature",
+      "job": "001-librarians-need-reports",
+      "expect": "merged (as work streams, one builder, or every slice, by arm)",
+      "oracle": "FAIL",
+      "note": "popular without a limit has 3 rows, want 5",
+      "baseline": "FAIL",
+      "stage": "done",
+      "merged": true,
+      "rounds": 1,
+      "catchUps": 0,
+      "lanes": [
+        "intake",
+        "build",
+        "qa",
+        "review",
+        "regress"
+      ],
+      "usd": 0.1302,
+      "streams": 0,
+      "joinLanes": 0,
+      "secs": 224,
+      "buildSecs": 102,
+      "laneSecs": {
+        "intake": 37,
+        "build": 102,
+        "qa": 44,
+        "review": 21,
+        "regress": 20
+      }
+    }
+  ],
+  "lanes": [
+    {
+      "lane": "intake",
+      "model": "haiku",
+      "usd": 0.01061507,
+      "secs": 37,
+      "job": "001-librarians-need-reports"
+    },
+    {
+      "lane": "build",
+      "model": "sonnet",
+      "usd": 0.0922216,
+      "secs": 102,
+      "job": "001-librarians-need-reports"
+    },
+    {
+      "lane": "qa",
+      "model": "haiku",
+      "usd": 0.013287920000000002,
+      "secs": 44,
+      "job": "001-librarians-need-reports"
+    },
+    {
+      "lane": "review",
+      "model": "haiku",
+      "usd": 0.00836375,
+      "secs": 21,
+      "job": "001-librarians-need-reports"
+    },
+    {
+      "lane": "regress",
+      "model": "haiku",
+      "usd": 0.00575047,
+      "secs": 20,
+      "job": "001-librarians-need-reports"
+    }
+  ],
+  "run": "kitchen-bench-cheap-one-8Dv888"
+}
