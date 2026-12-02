@@ -143,6 +143,9 @@ button.ws.dot:active .logo::after,button.ws.dot[aria-expanded="true"] .logo::aft
 .tsub{font-size:11.5px;line-height:15px;color:var(--you-fg);font-weight:500;text-align:left;white-space:nowrap}
 .tsub:hover{text-decoration:underline;text-underline-offset:2px}
 .top .sp{flex:1}
+.tdesc{min-width:0;color:var(--faint);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.app:has(.panel.on) .tdesc{display:none}
+@container main (max-width:760px){ .tdesc{display:none} }
 /* trailing groups: [cost] [List | Board] [search, New ticket] */
 .top .tg{display:flex;align-items:center;gap:8px}
 .top .tg+.tg{margin-left:6px}
@@ -274,7 +277,7 @@ section+section .ghead,.ghead:not(:first-child){border-top:1px solid var(--line)
 .scroll.bd{display:flex;flex-direction:column}
 .scroll.bd #list{flex:1 0 auto;display:flex;flex-direction:column}
 .board{flex:1;display:flex;gap:10px;padding:14px 16px 8px;align-items:flex-start;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:thin}
-.col{flex:1 1 0;min-width:172px;max-width:340px;background:var(--sunk);border-radius:12px;padding:8px;box-shadow:inset 0 0 0 1px var(--line);display:flex;flex-direction:column;gap:8px}
+.col{flex:1 1 0;min-width:148px;max-width:340px;background:var(--sunk);border-radius:12px;padding:8px;box-shadow:inset 0 0 0 1px var(--line);display:flex;flex-direction:column;gap:8px}
 .chead{display:flex;align-items:baseline;gap:7px;padding:4px 6px 2px;white-space:nowrap}
 .chead .nm{font-size:12px;font-weight:600;color:var(--fg2)}
 .chead .n{font-size:12px;color:var(--faint);font-variant-numeric:tabular-nums}
@@ -283,8 +286,8 @@ section+section .ghead,.ghead:not(:first-child){border-top:1px solid var(--line)
 .col.ny .dot{background:var(--you)}
 .col.ny:not(.nil){background:color-mix(in srgb,var(--you) 9%,var(--sunk));box-shadow:inset 0 0 0 1px var(--you-line)}
 .col.ny:not(.nil) .nm,.col.ny:not(.nil) .n{color:var(--you-fg)}
-.col.ny{flex:1.3 1 0;min-width:236px;max-width:380px}
-.col.nil:not(.ny){flex:0 0 64px;min-width:64px;padding:8px 0;align-items:center}
+.col.ny{flex:1.3 1 0;min-width:200px;max-width:380px}
+.col.nil:not(.ny){flex:0 0 52px;min-width:52px;padding:8px 0;align-items:center}
 .col.nil:not(.ny) .chead{writing-mode:vertical-rl;padding:6px 0;gap:8px;color:var(--faint)}
 .col.nil:not(.ny) .chead .nm{font-weight:500;color:var(--faint)}
 .col.nil:not(.ny) .chead .who,.col.nil:not(.ny) .dot{display:none}
@@ -319,8 +322,8 @@ section+section .ghead,.ghead:not(:first-child){border-top:1px solid var(--line)
 .pl.pass{background:var(--ok-bg);color:var(--ok)}
 .pl.fail{background:var(--fail-bg);color:var(--fail)}
 .cbot{display:flex;align-items:flex-start;gap:8px;min-width:0;border-top:1px solid var(--line);padding-top:8px;margin-top:1px}
-.evl{flex:1;min-width:0;font:400 12px/16px var(--sans);color:var(--mute);height:32px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:break-word}
-.card.end .evl{height:auto}
+.evl{flex:1;min-width:0;font:400 12px/18px var(--sans);color:var(--mute);display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card.end .evl,.evl:has(.ckh){white-space:normal}
 .evl .vb{font-weight:500;color:var(--fg2);margin-right:1px}
 .evl .tg{font-family:var(--mono);font-size:11px;color:var(--fg2)}
 .evl .df{margin-left:5px}
@@ -340,8 +343,8 @@ button.a{font-weight:600}button.a:hover{text-decoration:underline;text-underline
 
 /* ── composer (one component: reply, steer, follow up) ── */
 .cmp{display:flex;flex-direction:column;gap:8px;max-width:680px}
-.chips{display:flex;gap:5px;flex-wrap:wrap}
-.chip{height:24px;padding:0 10px;border-radius:12px;font-size:12px;color:var(--fg2);background:var(--band);box-shadow:inset 0 0 0 1px var(--line);white-space:nowrap;transition:background .12s,color .12s,box-shadow .12s,transform .08s var(--ease)}
+.chips{display:flex;gap:5px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.chips::-webkit-scrollbar{display:none}
+.chip{flex:none;height:24px;padding:0 10px;border-radius:12px;font-size:12px;color:var(--fg2);background:var(--band);box-shadow:inset 0 0 0 1px var(--line);white-space:nowrap;transition:background .12s,color .12s,box-shadow .12s,transform .08s var(--ease)}
 .chip:hover{background:var(--acc-bg);color:var(--acc);box-shadow:inset 0 0 0 1px var(--acc-line)}
 .chip:active{transform:scale(.97)}
 .cmp:has(textarea:not(:placeholder-shown)) .chips{display:none}
@@ -766,6 +769,8 @@ kbd{font:500 10.5px/15px var(--sans);color:var(--mute);background:var(--band);bo
 .orw.open .tri{flex-basis:100%;padding-left:0;align-items:flex-start}
 .orw.open .tri svg{margin-top:3px}
 .orw.open .tri>span{white-space:normal}
+.lb{display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 8px;border-radius:10px;font-size:11.5px;color:var(--mute);box-shadow:inset 0 0 0 1px var(--line2);white-space:nowrap}
+.lb::before{content:"";width:6px;height:6px;border-radius:3px;background:var(--faint)}
 .vd{flex:none;display:inline-flex;align-items:center;height:20px;font-size:11.5px;font-weight:500;padding:0 8px;border-radius:10px;background:var(--band);color:var(--mute);white-space:nowrap}
 .ie{display:flex;flex-direction:column;align-items:flex-end;gap:6px;padding-left:8px}
 .e1{display:flex;gap:6px;align-items:center;min-height:22px}
@@ -985,12 +990,12 @@ button.fl:hover{text-decoration-color:currentColor}
   <main class="main">
     <div class="top">
       <button class="ib sbt" id="sbB" onclick="toggleSidebar()" aria-label="Hide sidebar" title="Hide sidebar" aria-controls="side"></button>
-      <div class="ttlg"><h2 id="tTitle">Inner loop</h2><button class="tsub" id="sum" onclick="jump('g-you')" hidden></button></div>
+      <div class="ttlg"><h2 id="tTitle">Inner loop</h2><button class="tsub" id="sum" onclick="jump('g-you')" hidden></button></div><span class="tdesc" id="tDesc">Tickets being built, tested and reviewed</span>
       <span class="sp"></span>
       <div class="tg" id="tgCost"><span class="cost mono num" id="tCost"></span></div>
       <div class="tg" id="tgView"><div class="segc" role="radiogroup" aria-label="View"><button id="vList" role="radio" onclick="setView('list')">List</button><button id="vBoard" role="radio" onclick="setView('board')">Board</button></div></div>
       <div class="tg" id="tgOuter" hidden><button class="btn" id="triB"></button></div>
-      <div class="tg"><button class="ib" onclick="palette()" aria-label="Search and commands" title="Search and commands"><span id="kI"></span></button>
+      <div class="tg"><button class="ib" id="kB" onclick="palette()" aria-label="Search and commands" title="Search and commands (⌘K)"><span id="kI"></span></button>
       <button class="btn pri" id="newB" onclick="newTicket()">New<span class="lg">ticket</span></button></div>
     </div>
     <div class="stale" id="stale" role="status" hidden></div>
@@ -1209,13 +1214,15 @@ function liveHTML(j){
   if(j.finishing) return `<span class="shim">${FINISHING}</span>`;
   if(!j.agent&&!j.live) return `<span class="shim">${esc(j.step&&j.step.split(" · ").pop()||"Working")}</span>`;
   const rs=j.runs&&j.runs.length?j.runs:[{key:"",lane:j.phase,nm:j.who||stp(j).nm}];
-  return `<div class="agents">${rs.map((r,k)=>`<button type="button" class="ag" ${r.key?`data-act="agent" data-id="${esc(j.id)}" data-key="${esc(r.key)}" title="Open ${esc(r.nm)}'s conversation"`:'tabindex="-1"'}>${avHTML(r.lane,k,rs)}<span class="an">${esc(r.nm)}</span><span class="al">${k===0?liveEv(j):""}</span></button>`).join("")}</div>`;
+  /* ADR 0047: a split job's builders each say their own live line; a single agent's types out (liveEv). */
+  const own=e=>!e?`<span class="shim">Starting</span>`:e.c==="tool"?`<span class="vb">${esc(e.vb||e.t)}</span><span class="mono">${esc(e.tg||"")}</span>${e.df?dfHTML(...e.df):""}`:`<span>${esc(e.t)}</span>`;
+  return `<div class="agents">${rs.map((r,k)=>`<button type="button" class="ag" ${r.key?`data-act="agent" data-id="${esc(j.id)}" data-key="${esc(r.key)}" title="Open ${esc(r.nm)}'s conversation"`:'tabindex="-1"'}>${avHTML(r.lane,k,rs)}<span class="an">${esc(r.nm)}</span><span class="al">${rs.length>1||r.n?own(r.live):liveEv(j)}</span></button>`).join("")}</div>`;
 }
 /* An agent's badge: IN, B (B1, B2… when builders work side by side), QA, RV, MC. */
 const AVL={intake:["IN",""],build:["B","b1"],qa:["QA","qa"],review:["RV","rv"],regress:["MC","rv"],merge:["MC","rv"]};
 const NML={Intake:"intake",Builder:"build",QA:"qa",Review:"review","Merge check":"regress"};
 function avHTML(lane,k=0,rs=[],lg=false){const a=AVL[lane]||[String(lane||"?").slice(0,2).toUpperCase(),""];
-  const bs=rs.filter(r=>r.lane==="build"),n=lane==="build"&&bs.length>1?bs.indexOf(rs[k])+1:0;
+  const bs=rs.filter(r=>r.lane==="build"),n=lane!=="build"?0:rs[k]&&rs[k].n?rs[k].n:bs.length>1?bs.indexOf(rs[k])+1:0;
   return `<span class="av ${n?"b"+Math.min(3,n):a[1]}${lg?" lg":""}" aria-hidden="true">${n?"B"+n:a[0]}</span>`}
 function liveEv(j){
   const e=j.live; if(!e) return `<span class="shim">Starting</span>`;
@@ -1329,7 +1336,7 @@ function evLine(j){
   if(!j.runnerOn)return esc(waitTxt(j));
   if(j.finishing)return `<span class="shim">${FINISHING}</span>`;
   if(!j.agent&&!j.live)return `<span class="shim">${esc(j.step&&j.step.split(" · ").pop()||"Working")}</span>`;
-  return (j.runs&&j.runs.length?avHTML(j.runs[0].lane,0,j.runs):"")+evOf(j);
+  return (j.runs&&j.runs.length?j.runs.map((r,k)=>avHTML(r.lane,k,j.runs)).join(""):"")+evOf(j);
 }
 function evOf(j){
   const e=j.live; if(!e)return `<span class="shim">Starting</span>`;
@@ -1525,7 +1532,7 @@ function reject(id){const j=J(id);let undone=false;
 /* ───────── panel ───────── */
 /* ADR 0045: the step path. A step an agent worked in is a row per agent session (who, model, state, live line);
    clicking one opens its own conversation (conv: its key). A step no agent worked in (you, paused, ready) stays a step. */
-let conv=null;
+let conv=null,convWant=false;
 const runsOf=d=>d?d.tl.flatMap(s=>[...(s.runs||[]),...(s.streams||[]).flatMap(x=>x.runs||[])]):[];
 const runIn=j=>conv?runsOf(details[j.id]).find(r=>r.key===conv)||null:null;
 const evLn=e=>e.c==="tool"?(e.vb||e.t)+" "+(e.tg||""):e.t;
@@ -1541,7 +1548,7 @@ function runHTML(j,s,r,last){
   const end=last&&s.st!=="run"&&s.st!=="ok"?s.st:null,ln=runLn(j,r,last?s.sum:"");
   const ic=r.st==="run"?(j.runnerOn?S.run:S.paused):S[end||(r.st==="bad"?"bad":r.st==="stopped"?"back":"ok")]||S.ok;
   const du=r.end?fmtL((Date.parse(r.end)-Date.parse(r.start))/1000):r.live?"live":"";
-  return `<button type="button" class="strm" data-act="conv" data-key="${esc(r.key)}" title="Open ${esc(r.nm)}'s conversation"><span>${ic}</span><span><span class="nm">${esc(r.nm)}${s.round>1?" · round "+s.round:""}<i>${esc(r.who)}</i></span><span class="ln${ln.live?" shim":""}${end==="bad"?" bad":""}" data-run="${esc(r.key)}">${esc(ln.t)}</span></span><span class="du mono num">${du}</span><span class="go">${I.go}</span></button>${r.you.map(m=>`<div class="yourmsg">You: <b>${esc(m.t)}</b></div>`).join("")}`;
+  return `<button type="button" class="strm" data-act="conv" data-key="${esc(r.key)}" title="Open ${esc(r.nm)}'s conversation"><span>${ic}</span><span><span class="nm">${esc(s.nm||r.nm)}${s.round>1?" · round "+s.round:""}<i>${esc(String(r.who).split(" · ").pop())}</i></span><span class="ln${ln.live?" shim":""}${end==="bad"?" bad":""}" data-run="${esc(r.key)}">${esc(ln.t)}</span></span><span class="du mono num">${du}</span><span class="go">${I.go}</span></button>${r.you.map(m=>`<div class="yourmsg">You: <b>${esc(m.t)}</b></div>`).join("")}`;
 }
 function pathHTML(j,s,i,n){
   const last=i===n-1,t0=s.runs[0].start,pre=s.evs.filter(e=>e.at&&e.at<t0);
@@ -1560,7 +1567,7 @@ function convHTML(j,r){
   const st=r.st==="run"?(!j.runnerOn?"waiting":j.finishing?"finishing":"working now"):r.st==="stopped"?"stopped":r.st==="bad"?"sent back":"finished";
   const evs=r.evs.length?r.evs.map(e=>evHTML(e,null,false,r.nm)).join(""):`<div class="none">${r.st==="run"?"Starting…":"Nothing recorded."}</div>`;
   return `<div class="ph"><button class="ib" data-act="conv-back" aria-label="Back to ${esc(j.num)}" title="Back to ${esc(j.num)}">${I.back}</button><span>Job <span class="mono">${esc(j.num)}</span></span><span class="sp"></span><button class="ib" onclick="closePanel()" aria-label="Close" title="Close">${I.x}</button></div>
-    <div class="pscroll cv" id="pscroll"><div class="cvh">${avHTML(r.key.split("/")[2]||NML[r.nm],0,[],true)}<div><h1>${esc(r.nm)}</h1><div class="cvsub"><span class="cvst ${r.st}">${st[0].toUpperCase()+st.slice(1)}</span>· ${esc(r.who)}${r.calls?" · "+r.calls+(r.calls===1?" call":" calls"):""}</div></div></div><div class="cvlist" id="cvl">${evs}</div></div>
+    <div class="pscroll cv" id="pscroll"><div class="cvh">${avHTML(r.key.split("/")[2]||NML[r.nm],0,[{lane:r.key.split("/")[2],n:+((/\.s(\d+)\//.exec(r.key)||[])[1]||0)}],true)}<div><h1>${esc(r.nm)}</h1><div class="cvsub"><span class="cvst ${r.st}">${st[0].toUpperCase()+st.slice(1)}</span>· ${esc(r.who)}${r.calls?" · "+r.calls+(r.calls===1?" call":" calls"):""}</div></div></div><div class="cvlist" id="cvl">${evs}</div></div>
     <div class="pcmp">${convCmp(j,r)}</div>`;
 }
 function convCmp(j,r){
@@ -1588,7 +1595,7 @@ function segInner(j,s,i,n){
   if(s.runs&&s.runs.length)return pathHTML(j,s,i,n);
   const last=i===n-1,can=s.evs.length>0&&!last,isOpen=last||openSegs.has(j.id+":"+i)||s.evs.some(e=>e.c==="you"&&e.sent);
   const state=s.st==="run"&&!j.runnerOn?"paused":s.st;
-  const who=[s.who||(s.st==="you"?"you":"Kitchen"),s.round>1?"round "+s.round:"",can&&s.calls?s.calls+(s.calls===1?" call":" calls"):""].filter(Boolean).join(" · ");
+  const who=[s.who||(s.streams&&s.streams.length?"each builder in its own copy":s.st==="you"?"you":"Kitchen"),s.round>1?"round "+s.round:"",can&&s.calls?s.calls+(s.calls===1?" call":" calls"):""].filter(Boolean).join(" · ");
   const dur=s.end?fmtL((Date.parse(s.end)-Date.parse(s.start))/1000):"";
   const liveT=last&&s.st==="run";
   return `<button class="sg ${can?"exp":""}" ${can?`onclick="togSeg(${i})"`:"tabindex=-1"}>${S[state]||S.wait}<b>${esc(s.nm)}</b><span class="who">${esc(who)}</span><span class="du mono num" ${liveT?`id="segt" data-start="${esc(s.start)}"`:""}>${liveT?clock(elapsed(s.start)):dur}</span></button>
@@ -1601,10 +1608,12 @@ function segInner(j,s,i,n){
 /* ADR 0047: a split job's work streams under its Build step: each builder's latest session as a step-path row (it
    opens that builder's conversation), with the files it owns; one not started yet waits for a lane. */
 function streamsHTML(j,s){
-  const fl=x=>x.files.length?`<span class="fl">${esc(x.files.join(" · "))}</span>`:"";
-  const row=x=>{const r=(x.runs||[]).at(-1);
-    if(!r)return `<div class="strm">${S[x.st==="you"?"you":x.st==="paused"?"paused":"wait"]}<span><span class="nm">Builder ${x.n} · ${esc(x.name)}</span><span class="ln">${esc(x.line||"Waiting for a free lane")}</span>${fl(x)}</span><span class="du"></span><span></span></div>`;
-    return runHTML(j,{...s,round:1},r,false).replace('</span></span><span class="du',`</span>${fl(x)}</span><span class="du`)};
+  const fl=x=>x.files.length?`<span class="fl">${x.files.map(f=>`<code>${esc(f)}</code>`).join("")}</span>`:"";
+  const row=x=>{const r=(x.runs||[]).at(-1),ln=r?runLn(j,r,x.line||""):{t:x.line||"Waiting for a free lane"};
+    const right=x.st==="ok"?(r&&r.end?`<span class="du num">${fmtL((Date.parse(r.end)-Date.parse(r.start))/1000)}</span>`:`<span class="pill ok">Done</span>`)
+      :x.st==="run"?(j.runnerOn?`<span class="pill run">Working</span>`:`<span class="pill">Waiting</span>`):x.st==="you"?`<span class="pill you">Needs you</span>`:x.st==="paused"?`<span class="pill">Paused</span>`:`<span class="pill">Waiting</span>`;
+    const body=`${avHTML("build",0,[{lane:"build",n:x.n}])}<span><span class="nm">${esc(x.name)}</span><span class="ln${ln.live?" shim":""}" ${r?`data-run="${esc(r.key)}"`:""}>${esc(ln.t)}</span>${fl(x)}</span><span class="ss">${right}</span><span class="go">${r?I.go:""}</span>`;
+    return r?`<button type="button" class="strm" data-act="conv" data-key="${esc(r.key)}" title="Open Builder ${x.n}'s conversation">${body}</button>${r.you.map(m=>`<div class="yourmsg">You: <b>${esc(m.t)}</b></div>`).join("")}`:`<div class="strm">${body}</div>`};
   return `<div class="streams" aria-label="Work streams">${s.streams.map(row).join("")}</div>`}
 const ckPanel=j=>ckHTML(j,true)+`<span class="lg">log: <span class="mono">${esc(j.checking.log)}</span> in the job folder</span>`;
 function tabBody(j){
@@ -1654,7 +1663,9 @@ function renderPanel(scrollEnd){
   // ADR 0045: one agent's conversation in place of the job, until Back (another job, or a session gone, ends it).
   if(conv&&!conv.startsWith(j.id+"/")&&!conv.startsWith(j.id+".s"))conv=null;
   const cr=runIn(j);
-  if(cr){keepFocus(()=>{$("#pin").innerHTML=convHTML(j,cr)});p.classList.add("on");grow();const sc=$("#pscroll");sc.scrollTop=keep===null||atEnd?sc.scrollHeight:keep;return}
+  if(cr){convWant=false;keepFocus(()=>{$("#pin").innerHTML=convHTML(j,cr)});p.classList.add("on");grow();const sc=$("#pscroll");sc.scrollTop=keep===null||atEnd?sc.scrollHeight:keep;return}
+  /* ADR 0048: a row's agent line asked for this session; the detail doesn't hold it (yet): its newest in that lane. */
+  if(conv&&convWant&&details[j.id]){convWant=false;const [who,,lane]=conv.split("/"),rs=runsOf(details[j.id]).filter(r=>r.key.split("/")[2]===lane),f=rs.filter(r=>r.key.startsWith(who+"/")).at(-1)||rs.at(-1);if(f){conv=f.key;renderPanel(scrollEnd);return}}
   if(conv&&details[j.id])conv=null;
   const ctl=g==="run"?`<span class="ctl"><button type="button" class="btn sm" data-act="${j.state==="paused"?"resume":"pause"}" data-id="${esc(j.id)}">${j.state==="paused"?I.play+"Resume":I.pause+"Pause"}</button>${j.state==="paused"?"":`<button type="button" class="btn ghost sm stop" data-act="stop" data-id="${esc(j.id)}" title="Stop this job (you can resume it later)">${I.stop}Stop</button>`}</span><span class="div" aria-hidden="true"></span>`:"";
   const sub=[j.kind,j.risk&&!isCk(j)?j.risk+" risk":""].filter(Boolean).join(" · ");
@@ -1670,7 +1681,7 @@ function renderPanel(scrollEnd){
 function openJob(id){if(!J(id))return;$("#toast").classList.remove("on");const first=open!==id;open=id;sel=id;tab=first?"activity":tab;if(first)conv=null;if(expanded===id)expanded=null;renderList();renderPanel(first);if(first)refreshSoon()}
 function closePanel(){open=null;conv=null;renderList();renderPanel()}
 /* ADR 0048: a row's agent line opens that agent's conversation (it shows once the job's detail is in). */
-function openAgent(id,key){if(!J(id))return;openJob(id);conv=key;renderPanel(true)}
+function openAgent(id,key){if(!J(id))return;openJob(id);conv=key;convWant=true;renderPanel(true)}
 function setTab(t){tab=t;renderPanel()}
 function togSeg(i){const k=open+":"+i;openSegs.has(k)?openSegs.delete(k):openSegs.add(k);renderPanel()}
 
@@ -1872,12 +1883,12 @@ function setLoop(l,then){if(LOOP!==l){LOOP=l;try{localStorage.setItem("kitchen.l
 /* The sidebar marks where you are: Inbox (New and Proposed), Held, or one source, as the Inbox's filters say; Inner
    loop items mark themselves when clicked. */
 function paintLoopNav(){const o=LOOP==="outer",f=IF||ifDef(),st=[...f.status].sort().join();
-  const cur=!o||f.src.size||f.prio.size||f.label.size?null:st==="held"?"o-held":st==="new,proposed"?"o-inbox":null;
+  const cur=!o||f.src.size||f.prio.size||f.label.size?null:st==="held"?"o-held":st==="new,proposed,sent"?"o-inbox":null;
   $$(".nav[data-osec]").forEach(b=>{const x=b.dataset.osec===cur;b.classList.toggle("on",x);b.toggleAttribute("aria-current",x)});
   $$(".nav[data-src]").forEach(b=>{const x=o&&f.src.size===1&&f.src.has(b.dataset.src);b.classList.toggle("on",x);b.toggleAttribute("aria-current",x)});
   if(o)$$(".nav[data-sec]").forEach(b=>{b.classList.remove("on");b.removeAttribute("aria-current")})}
 /* Inbox and Held in the sidebar are two settings of the Status filter; a source row is the Source filter, on that source. */
-function goOuter(sec){if(!IF)ifLoad();IF.src.clear();IF.prio.clear();IF.label.clear();IF.status=new Set(sec==="o-held"?["held"]:["new","proposed"]);ipop=null;picked.clear();ifSave();
+function goOuter(sec){if(!IF)ifLoad();IF.src.clear();IF.prio.clear();IF.label.clear();IF.status=new Set(sec==="o-held"?["held"]:["new","proposed","sent"]);ipop=null;picked.clear();ifSave();
   const was=LOOP;setLoop("outer",sec);if(was==="outer")renderOuter();paintLoopNav();$("#scroll").scrollTo({top:0,behavior:RM?"auto":"smooth"});closeSb()}
 function goSource(name){if(!IF)ifLoad();IF.src=new Set([name]);ipop=null;ifSave();oOpen=null;const was=LOOP;setLoop("outer");if(was==="outer")renderOuter();paintLoopNav();$("#scroll").scrollTo(0,0);closeSb()}
 function closeSb(){if($(".app").classList.contains("sbopen")){$(".app").classList.remove("sbopen");sbLabel()}}
@@ -1885,7 +1896,7 @@ function closeSb(){if($(".app").classList.contains("sbopen")){$(".app").classLis
 /* toolbar: Outer loop has Collect and Run selected; Inner loop keeps cost, List | Board and New ticket */
 function paintTop(){
   const o=LOOP==="outer";$("#tTitle").textContent=o?"Inbox":"Inner loop";
-  $("#tgCost").hidden=o;$("#tgView").hidden=o;$("#foot").hidden=o;$("#tgOuter").hidden=!o;$("#newB").hidden=o;$(".top").classList.toggle("outer",o);$("#fbar").hidden=!o;if(!o)$("#selbar").innerHTML="";
+  $("#tgCost").hidden=o;$("#tgView").hidden=o;$("#foot").hidden=o;$("#tgOuter").hidden=!o;$("#newB").hidden=o;$(".top").classList.toggle("outer",o);$("#fbar").hidden=!o;$("#kB").hidden=o;$("#tDesc").textContent=o?"What came in, and what triage proposes to build":"Tickets being built, tested and reviewed";if(!o)$("#selbar").innerHTML="";
   const cb=$("#triB"),ns=IN?IN.sources.length:0;
   cb.disabled=!!collecting||!IN;cb.innerHTML=collecting?`${OI.spin}<span class="olg">${esc(collecting.text)}</span>`:`${OI.collect}<span class="olg">Collect</span>`;
   cb.title=ns>1?`Read every source, then triage what is new together: group, reproduce on staging, propose (kitchen collect)`:"No sources yet: Collect triages Kitchen's own findings. Add a source with /kitchen sources in Claude Code";
@@ -1922,6 +1933,9 @@ function expHTML(p){
   return `<div class="oex"><div>${left}</div><div>${right}</div>${bar}</div>`}
 /* ADR 0048: one row for everything in the Inbox: a New item (not triaged yet, or being read now), or a proposal
    (Proposed, Held, In the Inner loop, Set aside). Its choices are always on it: Run, Hold, Remove; Bring back; View. */
+/* An item's or proposal's labels, when its source gave any (a GitHub issue's); none today is the usual case. */
+const labelsOf=x=>Array.isArray(x&&x.labels)?x.labels.map(String):Array.isArray(x&&x.src&&x.src.labels)?x.src.labels.map(String):[];
+const lbHTML=ls=>ls.map(l=>`<span class="lb">${esc(l)}</span>`).join("");
 const STN={new:"New",proposed:"Proposed",held:"Held",sent:"In the Inner loop",aside:"Set aside"};
 const pickable=p=>!!p&&(stOf(p)==="open"||stOf(p)==="held");
 function propHTML(p){
@@ -1946,13 +1960,13 @@ function propHTML(p){
   const opens=st!=="aside"&&!un;
   return `<div class="orw ${on?"picked":""} ${ex?"open":""} ${st==="run"||st==="aside"?"dim":""} ${oFresh.has(p.id)?"in":""}" id="o-${p.id}">
     <div class="orow" ${opens?`tabindex="0" role="button" aria-expanded="${ex}" data-orow="${p.id}"`:""}><span class="olead">${lead}</span>${prioHTML(p)}<span class="iid mono">${esc(p.id)}</span><div class="mn">${ttl}${line}</div>
-    <div class="ie"><div class="e1">${pill}<span class="tm num" title="Latest report ${esc(new Date(latest(p)).toLocaleString())}">${ago2(latest(p))}</span></div>${acts?`<div class="oacts">${acts}</div>`:""}</div></div>
+    <div class="ie"><div class="e1">${lbHTML([...new Set([...(Array.isArray(p.labels)?p.labels:[]),...p.items.flatMap(x=>labelsOf(item(x)))])])}${pill}<span class="tm num" title="Latest report ${esc(new Date(latest(p)).toLocaleString())}">${ago2(latest(p))}</span></div>${acts?`<div class="oacts">${acts}</div>`:""}</div></div>
     ${ex&&opens?expHTML(p):""}</div>`}
 /* A New item: its raw words and source; triage reads it at the next Collect (or is reading it now). */
 function rawHTML(i,status){
   return `<div class="orw ${oFresh.has(i.id)?"in":""}" id="o-${i.id}"><div class="orow"><span class="olead"><span class="gl">${status?OI.spin:""}</span></span>${prioHTML(null)}<span class="iid mono">${esc(i.id)}</span><div class="mn"><div class="it"><span class="raw">${esc(i.text.replace(/\s*\n+\s*/g," · "))}</span></div>
     <div class="il"><span class="src">${srcIcon(i.src)}${esc(chipTxt(i.src))}</span><span class="tri ${status?"":"q"}">${OI.spark}<span class="${status?"shim":""}">${esc(status||"Not triaged yet · Collect triages it")}</span></span></div></div>
-    <div class="ie"><div class="e1"><span class="pill new">New</span><span class="tm num">${ago2(Date.parse(i.at))}</span></div></div></div></div>`}
+    <div class="ie"><div class="e1">${lbHTML(labelsOf(i))}<span class="pill new">New</span><span class="tm num">${ago2(Date.parse(i.at))}</span></div></div></div></div>`}
 const VD={duplicate:p=>"Duplicate of "+(p.of||"another"),fixed:()=>"Fixed on staging","not-ours":()=>"Not ours"};
 function sentBarHTML(){if(!sentBar)return "";const ids=sentBar.map(num);
   return `<div class="rbar sbar" role="status">${S.run}<span><b>${ids.length} sent to the Inner loop</b> · ${ids.join(", ")} at Intake</span><span class="sp" style="flex:1"></span><button class="btn pri sm" data-oact="view-sent">Show in Inner loop</button><button class="ib" data-oact="sent-x" aria-label="Dismiss" title="Dismiss">${I.x}</button></div>`}
@@ -1966,7 +1980,7 @@ function recipeHTML(s){const cmd="/kitchen sources edit "+s.name;
 
 /* ── ADR 0048: the Inbox's filters, sort and search. Kept per repo, in this browser only. ── */
 let IF=null,IQ="",ipop=null;
-const ifDef=()=>({src:new Set(),status:new Set(["new","proposed"]),prio:new Set(),label:new Set(),sort:"newest",group:true});
+const ifDef=()=>({src:new Set(),status:new Set(["new","proposed","sent"]),prio:new Set(),label:new Set(),sort:"newest",group:true});
 const SORTS={newest:"Newest",priority:"Priority",source:"Source"};
 function ifLoad(){const d=ifDef();try{const v=JSON.parse(localStorage.getItem("kitchen.inbox."+RK())||"null");
     if(v&&typeof v==="object"){for(const k of ["src","status","prio","label"])if(Array.isArray(v[k]))d[k]=new Set(v[k].map(String));if(SORTS[v.sort])d.sort=v.sort;if(v.group===false)d.group=false}}catch(e){}
@@ -1974,26 +1988,27 @@ function ifLoad(){const d=ifDef();try{const v=JSON.parse(localStorage.getItem("k
 function ifSave(){try{localStorage.setItem("kitchen.inbox."+RK(),JSON.stringify({src:[...IF.src],status:[...IF.status],prio:[...IF.prio],label:[...IF.label],sort:IF.sort,group:IF.group}))}catch(e){}}
 /* Everything the Inbox holds, as rows: New items (untriaged, or being read by a collect now), then every proposal. */
 function entries(){if(!IN)return [];const E=[],inc=collecting?collecting.ids:[];
-  for(const id of [...new Set([...inc,...(collecting?[]:IN.fresh)])]){const i=item(id);if(i===NOITEM)continue;E.push({k:"i",id:i.id,st:"new",at:Date.parse(i.at),srcs:[i.src.source],prio:null,kind:null,i,busy:inc.includes(id)})}
+  for(const id of [...new Set([...inc,...(collecting?[]:IN.fresh)])]){const i=item(id);if(i===NOITEM)continue;E.push({k:"i",id:i.id,st:"new",at:Date.parse(i.at),srcs:[i.src.source],prio:null,kind:null,labels:labelsOf(i),i,busy:inc.includes(id)})}
   for(const p of IN.proposals){const s=stOf(p);if(s==="removed"||(s==="run"&&(!p.job||goneLong(p))))continue;
-    E.push({k:"p",id:p.id,st:s==="open"?"proposed":s==="run"?"sent":s,at:latest(p),srcs:[...new Set(p.items.map(x=>item(x).src.source))],prio:p.prio,kind:p.kind,p})}
+    E.push({k:"p",id:p.id,st:s==="open"?"proposed":s==="run"?"sent":s,at:latest(p),srcs:[...new Set(p.items.map(x=>item(x).src.source))],prio:p.prio,kind:p.kind,labels:[...new Set([...(Array.isArray(p.labels)?p.labels:[]),...p.items.flatMap(x=>labelsOf(item(x)))])],p})}
   return E}
 const FD={
   src:{n:"Source",i:OI.src,opts:()=>IN.sources.map(s=>[s.name,s.label,srcIcon(s)]),has:(e,v)=>e.srcs.includes(v)},
   status:{n:"Status",i:OI.stat,opts:()=>Object.keys(STN).map(k=>[k,STN[k]]),has:(e,v)=>e.st===v},
   prio:{n:"Priority",i:prioI("P1"),opts:()=>[["P1","P1"],["P2","P2"],["P3","P3"],["none","No priority"]].map(o=>[...o,prioI(o[0]==="none"?null:o[0])]),has:(e,v)=>(e.prio||"none")===v},
-  label:{n:"Label",i:OI.lab,opts:()=>[["bug","Bug"],["feature","Feature"],["chore","Chore"]],has:(e,v)=>e.kind===v}};
+  label:{n:"Label",i:OI.lab,opts:()=>[["bug","Bug"],["feature","Feature"],["chore","Chore"],...[...new Set(entries().flatMap(e=>e.labels))].sort().map(l=>[l,l])],has:(e,v)=>e.kind===v||e.labels.includes(v)}};
 const hay=e=>(e.k==="i"?[e.i.id,e.i.text,chipTxt(e.i.src)]:[e.p.id,e.p.title,e.p.text,e.p.why,e.p.kind,e.p.ev&&e.p.ev.line,e.p.vwhy,e.p.job,...e.p.items.map(x=>{const i=item(x);return i.text+" "+chipTxt(i.src)})]).join(" ").toLowerCase();
 function shown(){const q=IQ.trim().toLowerCase(),srcN=n=>{const k=IN.sources.findIndex(s=>s.name===n);return k<0?99:k};
   const key=IF.sort==="priority"?e=>e.prio?PRI[e.prio]:3:IF.sort==="source"?e=>srcN(e.srcs[0]):()=>0;
-  return entries().filter(e=>Object.keys(FD).every(k=>!IF[k].size||[...IF[k]].some(v=>FD[k].has(e,v)))&&(!q||hay(e).includes(q))).sort((a,b)=>key(a)-key(b)||b.at-a.at)}
-const groupOf=e=>IF.sort==="priority"?e.prio||"No priority":IF.sort==="source"?(SRC(e.srcs[0])||{label:e.srcs[0]}).label:Date.now()-e.at<864e5?"Today":"Earlier";
-const isDefaultF=()=>!IF.src.size&&!IF.prio.size&&!IF.label.size&&[...IF.status].sort().join()==="new,proposed";
+  /* what was sent to the Inner loop sits at the foot, a quiet group of its own */
+  return entries().filter(e=>Object.keys(FD).every(k=>!IF[k].size||[...IF[k]].some(v=>FD[k].has(e,v)))&&(!q||hay(e).includes(q))).sort((a,b)=>(a.st==="sent")-(b.st==="sent")||key(a)-key(b)||b.at-a.at)}
+const groupOf=e=>e.st==="sent"?"In the Inner loop":IF.sort==="priority"?e.prio||"No priority":IF.sort==="source"?(SRC(e.srcs[0])||{label:e.srcs[0]}).label:Date.now()-e.at<864e5?"Today":"Earlier";
+const isDefaultF=()=>!IF.src.size&&!IF.prio.size&&!IF.label.size&&[...IF.status].sort().join()==="new,proposed,sent";
 /* Each filter is a chip: its menu opens from its name, and an active one carries its own ×. Display: sort and group headers. */
 function renderFilters(){if(!IF||!IN)return;const all=entries();
   const chip=k=>{const d=FD[k],set=IF[k].size>0,names=d.opts().filter(o=>IF[k].has(o[0])).map(o=>o[1]);
     return `<div class="fw"><span class="fchip ${set?"set":""}"><button class="fp" data-oact="fpop" data-k="${k}" aria-haspopup="menu" aria-expanded="${ipop===k}">${d.i}${d.n}${set?`:<em>${esc(names.join(", ")||[...IF[k]].join(", "))}</em>`:OI.dn}</button>${set?`<button class="fx" data-oact="fclear" data-k="${k}" aria-label="Clear the ${d.n.toLowerCase()} filter" title="Clear this filter">${OI.xs}</button>`:""}</span>${ipop===k?`<div class="popm" role="menu" aria-label="${d.n}">${d.opts().map(o=>`<button class="${IF[k].has(o[0])?"on":""}" role="menuitemcheckbox" aria-checked="${IF[k].has(o[0])}" data-oact="fset" data-k="${k}" data-v="${esc(o[0])}"><span class="ck2">${IF[k].has(o[0])?OI.check:""}</span>${o[2]||""}<span>${esc(o[1])}</span><span class="ct num">${all.filter(e=>d.has(e,o[0])).length}</span></button>`).join("")||`<div class="pnone">None yet</div>`}</div>`:""}</div>`};
-  $("#fpills").innerHTML=Object.keys(FD).map(chip).join("")+(isDefaultF()?"":`<button class="fclear" data-oact="freset" title="Back to New and Proposed, every source">Reset</button>`)+
+  $("#fpills").innerHTML=Object.keys(FD).map(chip).join("")+(isDefaultF()?"":`<button class="fclear" data-oact="freset" title="Back to New, Proposed and In the Inner loop, every source">Reset</button>`)+
     `<span class="sp"></span><div class="fw"><button class="fp srt" data-oact="fpop" data-k="display" aria-haspopup="dialog" aria-expanded="${ipop==="display"}">${OI.sort}Display${OI.dn}</button>${ipop==="display"?`<div class="popm r disp" role="dialog" aria-label="Display"><div class="dr"><span>Sort by</span><div class="segc" role="radiogroup" aria-label="Sort by">${Object.keys(SORTS).map(k=>`<button role="radio" aria-checked="${IF.sort===k}" class="${IF.sort===k?"on":""}" data-oact="fsort" data-v="${k}">${SORTS[k]}</button>`).join("")}</div></div><div class="dr"><span>Group headers</span><button class="sw ${IF.group?"on":""}" role="switch" aria-checked="${IF.group}" aria-label="Group headers" data-oact="fgroup"></button></div></div>`:""}</div>`}
 function renderOuter(){
   $("#scroll").classList.remove("bd");
