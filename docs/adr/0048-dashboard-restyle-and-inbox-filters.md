@@ -35,7 +35,7 @@
 7. **Sous-chef** gets a small card at the foot of the sidebar: alive or not, last note, and a button to open its terminal. It is the only place that shows Sous-chef's status (no duplicate in the footer).
 8. **One button system** (from v5): 28 px (24 px small), 7 px radius; secondary, primary, needs-you, tinted, ghost and danger, each with hover, pressed and focus states. Filter chips, segmented controls, inputs, menus and the composer share those metrics.
 9. **Kept from today:** the List and Board views, the hide-sidebar button and search. The mock-up dropped them for space, but the user has never asked to remove them. They are restyled, not removed.
-10. **At 1024 px and below,** the panel overlays the list, as on phones, and the back button returns to the list.
+10. **At 1100 px and below,** the panel overlays the list, as on phones, and the back button returns to the list.
 
 ## Not chosen
 
@@ -46,4 +46,4 @@
 
 - The dashboard bundle grows by the font files (about 150 KB).
 - The README screenshots and the video go stale and need retaking.
-- The mock-up's interactions are the acceptance list. A builder checks each one in the browser, in both themes, at 1280, 1440 and 1024.
+- The mock-up's interactions are the acceptance list. A builder checks each one in the browser, in both themes, at 1280, 1440 and 1100.

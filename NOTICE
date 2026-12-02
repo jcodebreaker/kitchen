@@ -130,3 +130,16 @@ Playwright
 ----------
 Kitchen depends on Playwright (https://playwright.dev, Apache-2.0, Copyright (c)
 Microsoft Corporation), pinned in package.json, for QA's browser checks.
+
+Hanken Grotesk and JetBrains Mono
+---------------------------------
+The dashboard ships these fonts (ADR 0048), as the latin woff2 files of the
+@fontsource/hanken-grotesk and @fontsource/jetbrains-mono packages, in
+dashboard/fonts/. Both are licensed under the SIL Open Font License,
+Version 1.1; the full licence texts are beside them:
+- Hanken Grotesk: Copyright 2021 The Hanken Grotesk Project Authors
+  (https://github.com/marcologous/hanken-grotesk);
+  dashboard/fonts/OFL-hanken-grotesk.txt.
+- JetBrains Mono: Copyright 2020 The JetBrains Mono Project Authors
+  (https://github.com/JetBrains/JetBrainsMono);
+  dashboard/fonts/OFL-jetbrains-mono.txt.
