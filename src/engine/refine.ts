@@ -14,8 +14,9 @@ import type { Job, RefineReason } from "./machine.ts";
 import { stagingTip } from "./staging.ts";
 import { findJob, jobDirOf, numOf, writeAtomic } from "./store.ts";
 import { fence } from "./text.ts";
+import type { Out } from "./verbs.ts";
 
-export type Out = (line: string) => void;
+export type { Out };
 
 /** Why intake can't build the ticket as written, per reason: the end of "Kitchen can't build it as written: …". */
 export const REFINE_WHY: Record<RefineReason, string> = {
