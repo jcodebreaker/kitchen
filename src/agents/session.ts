@@ -42,7 +42,18 @@ export function finalOk(line: string): boolean {
   }
 }
 
-const SIGNALS: NodeJS.Signals[] = ["SIGTERM", "SIGINT", "SIGHUP"];
+/** Kitchen itself is stopped: a kill, Ctrl-C, a closed terminal. */
+export const SIGNALS: NodeJS.Signals[] = ["SIGTERM", "SIGINT", "SIGHUP"];
+
+/** Signal the process group `pid` leads (0: is it there?); false when there is none. */
+function signalGroup(pid: number, sig: NodeJS.Signals | 0): boolean {
+  try {
+    process.kill(-pid, sig);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /** Pure: the stream's final line (claude's result; codex exec --json's last turn event). */
 export function finalLine(line: string): boolean {
@@ -217,15 +228,7 @@ export async function runAgentSession(
     stdio: [live ? "pipe" : "ignore", "pipe", "pipe"],
     detached: true,
   }) as ChildProcessByStdio<Writable | null, Readable, Readable>;
-  const group = (sig: NodeJS.Signals | 0) => {
-    if (!child.pid) return false;
-    try {
-      process.kill(-child.pid, sig);
-      return true;
-    } catch {
-      return false;
-    }
-  };
+  const group = (sig: NodeJS.Signals | 0) => !!child.pid && signalGroup(child.pid, sig);
   let ending: Promise<void> | null = null;
   let ended = false;
   const end = () => {
@@ -306,16 +309,8 @@ export async function runAgentSession(
 export async function endGroup(s: Owner): Promise<"ended" | "gone" | "unconfirmed"> {
   if (!ownerAlive(s)) return "gone";
   if (!sameProcess(s)) return "unconfirmed";
-  const group = (sig: NodeJS.Signals | 0) => {
-    try {
-      process.kill(-s.pid, sig);
-      return true;
-    } catch {
-      return false;
-    }
-  };
-  if (!group("SIGTERM")) return "gone";
-  for (let t = 0; t < KILL_AFTER_MS && group(0); t += 100) await new Promise((r) => setTimeout(r, 100));
-  group("SIGKILL");
+  if (!signalGroup(s.pid, "SIGTERM")) return "gone";
+  for (let t = 0; t < KILL_AFTER_MS && signalGroup(s.pid, 0); t += 100) await new Promise((r) => setTimeout(r, 100));
+  signalGroup(s.pid, "SIGKILL");
   return "ended";
 }

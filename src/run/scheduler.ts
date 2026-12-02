@@ -3,7 +3,7 @@
 // group (ADR 0029 §5): `claude -p` or `codex exec`, as `agent.tool` says, on the lane's model (ADR 0023). The moment a
 // session ends it runs `kitchen job finish` for that job and plans again, so a fast lane never waits for a slow one.
 // A lane's command is in lane-command.ts, its session in lane-session.ts, what its stream says in stream.ts.
-import { endGroup } from "../agents/session.ts";
+import { endGroup, SIGNALS } from "../agents/session.ts";
 import { loadConfig } from "../config.ts";
 import { next, start } from "../engine/jobs.ts";
 import type { Job } from "../engine/machine.ts";
@@ -18,7 +18,6 @@ export { type ApiError, apiErrorOf, apiLost, codexUsage, stamp, turnCost, workLi
 
 /** How often to look again while only lanes another orchestrator started are open. */
 const POLL_MS = 5_000;
-const SIGNALS: NodeJS.Signals[] = ["SIGTERM", "SIGINT", "SIGHUP"];
 
 /** ADR 0030 §5: the least a lane may start with; below it, nothing new starts. */
 export const MIN_RESERVE_USD = 0.25;
