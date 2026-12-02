@@ -4,7 +4,8 @@ import { appendLedger } from "../ledger/append.ts";
 import { PromptSource } from "../sources/prompt.ts";
 import type { Job, JobFrom } from "./machine.ts";
 import { refuseTarget } from "./staging.ts";
-import { createJob, findJob, numOf, shortTitle, updateJob } from "./store.ts";
+import { createJob, findJob, numOf, updateJob } from "./store.ts";
+import { shortTitle } from "./titles.ts";
 import type { Out } from "./verbs.ts";
 
 export async function ticket(repo: string, text: string, out: Out, o: { into?: string; check?: boolean; schedule?: string } = {}): Promise<number> {

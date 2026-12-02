@@ -12,8 +12,9 @@ import { list } from "./intake.ts";
 import { matchPath } from "./lanes.ts";
 import { JOIN_LIMIT, type Job, streamId } from "./machine.ts";
 import { dropTrial } from "./staging.ts";
-import { createStream, jobDirOf, kitchenMoves, roundDir, shortTitle, streamsOf, updateJob, worktreeOf, writeAtomic } from "./store.ts";
+import { createStream, jobDirOf, kitchenMoves, roundDir, streamsOf, updateJob, worktreeOf, writeAtomic } from "./store.ts";
 import { fence } from "./text.ts";
+import { shortTitle } from "./titles.ts";
 
 export type Stream = { name: string; goal: string; owns: string[] };
 /** Intake's split: the streams, in order, and the shared contract every stream's brief quotes word for word. */
