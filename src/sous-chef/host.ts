@@ -9,7 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
 import { claudeBin } from "../agents/find-bin.ts";
-import { withOwnKitchen } from "../agents/own-kitchen.ts";
+import { installOwnKitchen, withOwnKitchen } from "../agents/own-kitchen.ts";
 import { claudeLaneEnv, readLaneSetup } from "../agents/provider.ts";
 import { finalLine, LiveInput, runAgentSession } from "../agents/session.ts";
 import { DEFAULT_MODELS } from "../config.ts";
@@ -133,6 +133,9 @@ export async function sousChef(o: { model?: string; tickMs?: number; bin?: strin
   const tty = !!process.stdout.isTTY;
   const p = tty ? ANSI : PLAIN;
   const model = o.model ?? DEFAULT_MODELS.claude.strong;
+  // ADR 0049: the session's `kitchen` is this very build (whatever PATH says), or, without its shim, PATH's.
+  const own = installOwnKitchen();
+  if ("why" in own) out(`Sous-chef: its kitchen is the one on PATH, not this one (${own.why})`);
   fs.mkdirSync(bugsDir(), { recursive: true });
   const checkout = kitchenCheckout();
   const role = rolePrompt(fs.readFileSync(ROLE, "utf8"), { bugs: bugsDir(), source: KITCHEN_SOURCE, checkout });
@@ -142,7 +145,6 @@ export async function sousChef(o: { model?: string; tickMs?: number; bin?: strin
   const env = (): NodeJS.ProcessEnv => {
     const e = { ...claudeLaneEnv(process.env, setup.claude) };
     for (const k of [...SCRUBBED, "KITCHEN_ORCHESTRATOR", "KITCHEN_JOB"]) delete e[k];
-    // ADR 0049: the session's `kitchen` is this very build (whatever PATH says).
     return {
       ...withOwnKitchen(e),
       KITCHEN_SOUS_CHEF: "1",

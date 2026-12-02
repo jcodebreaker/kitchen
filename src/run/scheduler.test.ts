@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, test } from "vitest";
-import { buildId, OWN_CLI, ownKitchenDir } from "../agents/own-kitchen.ts";
+import { buildId, installOwnKitchen, OWN_CLI, ownKitchenDir } from "../agents/own-kitchen.ts";
 import { type LaneSetup, NO_SETUP } from "../agents/provider.ts";
 import { loadConfig, parseConfig } from "../config.ts";
 import { finishing } from "../dashboard/data.ts";
@@ -27,7 +27,8 @@ afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
 // ADR 0041: hermetic: lanes read no Claude settings or codex config.toml of the person running the tests.
 process.env.CLAUDE_CONFIG_DIR = fs.mkdtempSync(path.join(root, "claude-"));
 process.env.CODEX_HOME = fs.mkdtempSync(path.join(root, "codex-"));
-process.env.KITCHEN_HOME = path.join(root, "home");
+// In-process code's KITCHEN_HOME: not the runs' (env() below), so no run's `kitchen` shim shows in a lane env here.
+process.env.KITCHEN_HOME = path.join(root, "inproc-home");
 const CLI = path.resolve(import.meta.dirname, "..", "cli.ts");
 const quiet = () => {};
 const g = (dir: string, ...args: string[]) =>
@@ -235,13 +236,22 @@ test("lane commands: claude -p with the lane's model and tools (no Agent), codex
   assert.ok(!codex.includes("sandbox_workspace_write.network_access=true"), "a build lane has no network");
   assert.ok(!codex.includes("--ignore-user-config"), "ADR 0041: the person's config.toml (provider, profile) stays");
   const e = scrubbedEnv({ GH_TOKEN: "g", GITHUB_TOKEN: "h", PATH: "/bin", ANTHROPIC_API_KEY: "k" });
-  assert.deepEqual(
-    [e.GH_TOKEN, e.GITHUB_TOKEN, e.PATH, e.ANTHROPIC_API_KEY, e.KITCHEN_ORCHESTRATOR],
-    [undefined, undefined, `${ownKitchenDir()}${path.delimiter}/bin`, "k", "1"],
-  );
+  assert.deepEqual([e.GH_TOKEN, e.GITHUB_TOKEN, e.PATH, e.ANTHROPIC_API_KEY, e.KITCHEN_ORCHESTRATOR], [undefined, undefined, "/bin", "k", "1"]);
 });
 
 test("ADR 0049: a lane's `kitchen` is this build, first on PATH, whatever else PATH has; for claude and codex lanes", () => {
+  const home = process.env.KITCHEN_HOME;
+  process.env.KITCHEN_HOME = path.join(root, "own-home");
+  try {
+    sameLaneKitchen();
+  } finally {
+    process.env.KITCHEN_HOME = home;
+  }
+});
+
+function sameLaneKitchen() {
+  assert.equal(laneEnv(parseConfig("{}\n"), NO_SETUP, { PATH: "/bin" }).PATH, "/bin", "no shim written yet: PATH as it is");
+  assert.ok("dir" in installOwnKitchen());
   // Another Kitchen on PATH, as a global install would be.
   const other = path.join(root, "other-bin");
   fs.mkdirSync(other, { recursive: true });
@@ -259,8 +269,9 @@ test("ADR 0049: a lane's `kitchen` is this build, first on PATH, whatever else P
       execFileSync(which, ["--version"], { env: e, encoding: "utf8" }).trim(),
       JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, "../../package.json"), "utf8")).version,
     );
+    assert.equal(e.KITCHEN_CLI, fs.realpathSync(OWN_CLI));
   }
-});
+}
 
 test("ADR 0041: a clean lane keeps the person's provider: claude's sign-in helpers and settings env, codex's config.toml with its servers off", () => {
   const setup: LaneSetup = {
@@ -274,11 +285,7 @@ test("ADR 0041: a clean lane keeps the person's provider: claude's sign-in helpe
   assert.deepEqual(argv.slice(0, 3), ["/opt/claude", "-p", "--input-format"]);
   assert.match(argv[at + 2], /^--/);
   const e = laneEnv(parseConfig("{}\n"), setup, { PATH: "/bin" });
-  assert.deepEqual(
-    [e.ANTHROPIC_BASE_URL, e.PATH, e.GH_TOKEN],
-    ["https://gw.corp", `${ownKitchenDir()}${path.delimiter}/bin`, undefined],
-    "settings env fills in; tokens still scrubbed",
-  );
+  assert.deepEqual([e.ANTHROPIC_BASE_URL, e.PATH, e.GH_TOKEN], ["https://gw.corp", "/bin", undefined], "settings env fills in; tokens still scrubbed");
   const guard = laneEnv(parseConfig("{}\n"), setup, { ANTHROPIC_BASE_URL: "http://127.0.0.1:9" });
   assert.equal(guard.ANTHROPIC_BASE_URL, "http://127.0.0.1:9", "what Kitchen's own env sets wins over the settings");
   assert.equal(

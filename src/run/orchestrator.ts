@@ -8,7 +8,7 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { withOwnKitchen } from "../agents/own-kitchen.ts";
+import { installOwnKitchen, withOwnKitchen } from "../agents/own-kitchen.ts";
 import { endGroup } from "../agents/session.ts";
 import { type Config, loadConfig } from "../config.ts";
 import { kitchenDir, listJobs, writeAtomic } from "../engine/store.ts";
@@ -192,6 +192,9 @@ async function work(
     out(`kitchen run: ${no}. Nothing started.`);
     return 2;
   }
+  // ADR 0049: the lanes' `kitchen` is this build; without its shim they get the one on PATH, said here.
+  const own = installOwnKitchen();
+  if ("why" in own) out(`kitchen run: lanes get the kitchen on PATH, not this one (${own.why})`);
   // ADR 0033 §3 and ADR 0029 §4: what the project declares it needs (kitchen.yaml requires:) and the browser QA
   // uses, settled before any lane finds them missing; by the session itself, never in a detaching parent (a wake):
   // its output goes to the run's log. The browser is refused only when QA here needs it.
