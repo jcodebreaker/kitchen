@@ -8,6 +8,7 @@ import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, test } from "vitest";
+import { installOwnKitchen } from "../agents/own-kitchen.ts";
 import { type LaneSetup, NO_SETUP } from "../agents/provider.ts";
 import { loadConfig, parseConfig } from "../config.ts";
 import * as control from "../engine/control.ts";
@@ -18,7 +19,7 @@ import { processStart } from "../lock.ts";
 import { appDown, appUp, doctorAppFile } from "../qa/app.ts";
 import type { Probe } from "../qa/browser.ts";
 import { jsonOut, scenario, whoami } from "../qa/scenario.ts";
-import { appRows, browserRow, doctorLines, doctorReport, lanesRow, requiresRefusal } from "./doctor.ts";
+import { appRows, browserRow, doctorLines, doctorReport, kitchenRow, lanesRow, requiresRefusal } from "./doctor.ts";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "kitchen-doctor-"));
 // ADR 0041: hermetic: lanes read no Claude settings or codex config.toml of the person running the tests.
@@ -110,6 +111,22 @@ test("ADR 0034 §2: the browser row names the browser QA will use, or how to get
     [edge.state, edge.detail.split(":")[0], edge.fix],
     ["missing", "Edge isn't installed (browser", "install Microsoft Edge, or take browser: out"],
   );
+});
+
+test("ADR 0049: the kitchen row says whether the kitchen on PATH is this one, never as a failure", () => {
+  const home = path.join(root, "kitchen-home");
+  const own = installOwnKitchen(home);
+  assert.ok("dir" in own);
+  const other = path.join(root, "other-kitchen");
+  fs.mkdirSync(other, { recursive: true });
+  fs.writeFileSync(path.join(other, "kitchen"), "#!/bin/sh\necho 0.0.9\n", { mode: 0o755 });
+  const mine = kitchenRow({ PATH: [own.dir, other].join(path.delimiter) });
+  assert.equal(mine.state, "ok", mine.detail);
+  assert.match(mine.detail, /is this one/);
+  const theirs = kitchenRow({ PATH: [other, own.dir].join(path.delimiter) });
+  assert.equal(theirs.state, "set");
+  assert.match(theirs.detail, /the kitchen on your PATH \(.*other-kitchen\/kitchen, 0\.0\.9\) is not this one.*Kitchen's sessions run this one/);
+  assert.match(kitchenRow({ PATH: "" }).detail, /^none on your PATH/);
 });
 
 test("ADR 0039/0041: the lanes row says whether lanes start clean, and the provider they keep: key names, never values", () => {

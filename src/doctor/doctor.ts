@@ -7,7 +7,6 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { findBin } from "../agents/find-bin.ts";
 import { buildId, OWN_CLI } from "../agents/own-kitchen.ts";
 import { type LaneSetup, providerWords, readLaneSetup } from "../agents/provider.ts";
 import { prepareOf, runShell } from "../checks/run-checks.ts";
@@ -328,8 +327,19 @@ export const lanesRow = (
  */
 export function kitchenRow(env: NodeJS.ProcessEnv = process.env): Row {
   const here = `${OWN_CLI} (${KITCHEN_VERSION})`;
-  const found = findBin("kitchen", env.PATH);
-  if (!path.isAbsolute(found)) return { what: "kitchen", state: "set", detail: `none on your PATH; Kitchen's sessions run this one: ${here}` };
+  const found = (env.PATH ?? "")
+    .split(path.delimiter)
+    .filter(Boolean)
+    .map((d) => path.join(d, "kitchen"))
+    .find((f) => {
+      try {
+        fs.accessSync(f, fs.constants.X_OK);
+        return fs.statSync(f).isFile();
+      } catch {
+        return false;
+      }
+    });
+  if (!found) return { what: "kitchen", state: "set", detail: `none on your PATH; Kitchen's sessions run this one: ${here}` };
   const real = (p: string) => {
     try {
       return fs.realpathSync(p);
@@ -339,7 +349,7 @@ export function kitchenRow(env: NodeJS.ProcessEnv = process.env): Row {
   };
   if (real(found) === real(OWN_CLI) || path.basename(path.dirname(found)) === buildId())
     return { what: "kitchen", state: "ok", detail: `the kitchen on your PATH is this one: ${here}` };
-  const v = spawnSync(found, ["--version"], { encoding: "utf8", timeout: 10_000 }).stdout?.trim().split("\n").pop() || "version unknown";
+  const v = spawnSync(found, ["--version"], { encoding: "utf8", timeout: 10_000, env }).stdout?.trim().split("\n").pop() || "version unknown";
   return {
     what: "kitchen",
     state: "set",
