@@ -12,6 +12,10 @@ import { endGroup } from "../agents/session.ts";
 import { type Config, loadConfig } from "../config.ts";
 import { kitchenDir, listJobs, writeAtomic } from "../engine/store.ts";
 import { lockOwner, ownerAlive, processStart, sameProcess, tryFileLock, unconfirmed } from "../lock.ts";
+import { scrubbedEnv, withoutSousChef } from "./env.ts";
+
+export { SCRUBBED, scrubbedEnv, withoutSousChef } from "./env.ts";
+export { sessionCost } from "./stream.ts";
 
 export type Out = (l: string) => void;
 /** `tool`: ADR 0032 §2, the tool and the version its preflight printed ("claude 2.1.400"), when it printed one. */
@@ -39,23 +43,11 @@ export function markStopped(repo: string): void {
   } catch {}
 }
 
-/** ADR 0046: what a run started from Sous-chef's session must not inherit: its marker and its `kitchen` shim. */
-export function withoutSousChef(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const e = { ...env };
-  for (const k of ["KITCHEN_SOUS_CHEF", "KITCHEN_SOUS_CHEF_WRITABLE", "KITCHEN_SOUS_CHEF_REPOS", "KITCHEN_SOUS_CHEF_SAID"]) delete e[k];
-  if (e.PATH)
-    e.PATH = e.PATH.split(path.delimiter)
-      .filter((d) => !/[\\/]sous-chef[\\/]bin$/.test(d))
-      .join(path.delimiter);
-  return e;
-}
 export const runLog = (repo: string) => path.join(kitchenDir(repo), "run.log");
 /** ADR 0030 §5: held by the one `kitchen run` scheduler of a repo, for its life. */
 export const runLock = (repo: string) => path.join(kitchenDir(repo), "run.lock");
 /** ADR 0030 §5: how long `--detach` waits for its child to take the run lock. */
 const DETACH_WAIT_MS = 5_000;
-/** Never handed to the session: Kitchen's own git and gh calls use the person's stored logins. */
-export const SCRUBBED = ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GITHUB_PAT", "NPM_TOKEN"];
 
 /** ADR 0025 §3: the oldest Claude Code Kitchen is tested with; `kitchen run` refuses an older one. */
 export const MIN_CLAUDE = "2.1.331";
@@ -96,23 +88,6 @@ export function liveRun(repo: string): RunInfo | null {
   try {
     const r = JSON.parse(fs.readFileSync(runFile(repo), "utf8")) as RunInfo;
     return ownerAlive({ pid: r.pid, start: r.start }) ? r : null;
-  } catch {
-    return null;
-  }
-}
-
-export function scrubbedEnv(parent: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  const env = withoutSousChef(parent);
-  for (const k of SCRUBBED) delete env[k];
-  // A session Kitchen started: a `kitchen run` inside it refuses, and a verb inside it wakes no other run.
-  return { ...env, KITCHEN_ORCHESTRATOR: "1" };
-}
-
-/** The session's spend, from its result line (what the dashboard's cost shows), or null. Pure. */
-export function sessionCost(line: string): number | null {
-  try {
-    const e = JSON.parse(line) as { type?: string; total_cost_usd?: unknown };
-    return e.type === "result" && typeof e.total_cost_usd === "number" ? e.total_cost_usd : null;
   } catch {
     return null;
   }
