@@ -10,6 +10,7 @@ import { refileChecks, retryProposals } from "./check-jobs.ts";
 import { beat } from "./heartbeat.ts";
 import { retryMergeWaits } from "./merge.ts";
 import { syncPrs } from "./pr-sync.ts";
+import { firstLine } from "./shared.ts";
 import { settleStreams } from "./work-streams.ts";
 
 /**
@@ -25,11 +26,11 @@ export async function next(
   // ADR 0026 §4: what became of the PRs waiting on a person (at most once a minute).
   const prs = await syncPrs(repo);
   // ADR 0029 §6: a check's findings that failed to be proposed, proposed again (a tooling one then waits by its id).
-  const proposals = await retryProposals(repo).catch((e: Error) => [`proposing again failed: ${e.message.split("\n")[0]}`]);
+  const proposals = await retryProposals(repo).catch((e) => [`proposing again failed: ${firstLine(e)}`]);
   // ADR 0033: a merge check that waited for a fixed port in use is tried again once the port is free.
-  const waited = await retryMergeWaits(repo, cfg).catch((e: Error) => [`merge check retry failed: ${e.message.split("\n")[0]}`]);
+  const waited = await retryMergeWaits(repo, cfg).catch((e) => [`merge check retry failed: ${firstLine(e)}`]);
   // ADR 0033 §4: a check whose tooling merged is filed again, so this wave can start it.
-  const refiled = await refileChecks(repo).catch((e: Error) => [`filing checks again failed: ${e.message.split("\n")[0]}`]);
+  const refiled = await refileChecks(repo).catch((e) => [`filing checks again failed: ${firstLine(e)}`]);
   // ADR 0047: jobs split into work streams before their first Build, and streams joined (said with the merges).
   const streamed = await settleStreams(repo, cfg);
   // A job the person removed is never picked (kitchen remove).

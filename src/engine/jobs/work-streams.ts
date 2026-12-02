@@ -14,6 +14,7 @@ import { createStreams, dropStreams, type JoinState, joinProblem, joinWorktree, 
 import { buildChecks } from "./build-checks.ts";
 import { baseCommit } from "./checkouts.ts";
 import { closeRun, type Finished, moveOn } from "./lane-end.ts";
+import { firstLine } from "./shared.ts";
 
 /**
  * ADR 0047: a job intake split into work streams, before its first Build, when it may be split now: streams on, not a
@@ -86,11 +87,14 @@ export async function settleStreams(repo: string, cfg: Config): Promise<string[]
         if (l) said.push(l);
       } else if (streamsBuilding(j) && !j.running) said.push(...(await afterStreams(repo, cfg, j.id)));
     } catch (e) {
-      said.push(`${j.id}  work streams: ${(e as Error).message.split("\n")[0]}`);
+      said.push(`${j.id}  work streams: ${firstLine(e)}`);
     }
   }
   return said;
 }
+
+/** A stream not made yet, or not done. */
+const streamsLeft = (job: Job, kids: Job[]) => kids.length < (job.streams?.ids.length ?? 0) || kids.some((k) => k.stage !== "done");
 
 /**
  * ADR 0047 §2, §4: after a stream's lane. A stream that stopped (BLOCKED, or refused MAX_TRIES times) or was rejected
@@ -105,7 +109,7 @@ export async function afterStreams(repo: string, cfg: Config, id: string): Promi
     const why = `work stream s${stuck.stream?.n} "${stuck.stream?.name}" ${stuck.stage === "rejected" ? "was rejected" : `stopped: ${stuck.pausedReason ?? "it needs a person"}`}`;
     return [(await moveOn(repo, job, "needs-human", `${id}  ${why} → needs-human`, { reason: why })).line];
   }
-  if (kids.length < (job.streams?.ids.length ?? 0) || kids.some((k) => k.stage !== "done")) return [];
+  if (streamsLeft(job, kids)) return [];
   const l = await joinStreams(repo, cfg, id);
   return l ? [l] : [];
 }
@@ -121,7 +125,7 @@ async function joinStreams(repo: string, cfg: Config, id: string): Promise<strin
   try {
     const job = findJob(repo, id);
     const kids = streamsOf(repo, id);
-    if (!streamsBuilding(job) || job.running || job.archived || kids.length < (job.streams?.ids.length ?? 0) || kids.some((k) => k.stage !== "done")) return "";
+    if (!streamsBuilding(job) || job.running || job.archived || streamsLeft(job, kids)) return "";
     try {
       const s = await joinOnce(repo, cfg, job, kids);
       const problem = joinProblem(s);
@@ -135,7 +139,7 @@ async function joinStreams(repo: string, cfg: Config, id: string): Promise<strin
       }
       return (await joinLane(repo, findJob(repo, id), problem)).line;
     } catch (e) {
-      const why = `the join of its work streams failed: ${(e as Error).message.split("\n")[0]}`;
+      const why = `the join of its work streams failed: ${firstLine(e)}`;
       return (await moveOn(repo, findJob(repo, id), "needs-human", `${id}  ${why} → needs-human`, { reason: why })).line;
     }
   } finally {

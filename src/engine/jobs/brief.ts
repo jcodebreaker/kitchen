@@ -3,16 +3,22 @@ import fs from "node:fs";
 import path from "node:path";
 import { type Config, checksFor, targetOf } from "../../config.ts";
 import { clarificationsSection, readRounds } from "../clarify.ts";
-import { claimOf, criteriaOf, intakeFile, qaDir, readQa, readReview, regressDir, reviewChecks, reviewFile } from "../lanes.ts";
+import { claimOf, criteriaOf, type Finding, intakeFile, qaDir, readQa, readReview, regressDir, reviewChecks, reviewFile } from "../lanes.ts";
 import { CATCH_UP_LIMIT, isCheck, type Job, type Lane, roundsUsed } from "../machine.ts";
 import type { CatchUp } from "../staging.ts";
 import { jobDirOf, roundDir } from "../store.ts";
-import { fence } from "./text.ts";
+import { fence, fenced } from "./shared.ts";
 
 const ROLES = path.resolve(import.meta.dirname, "..", "..", "..", "roles");
 
 /** The role file each lane's brief quotes. */
 const ROLE_FILE: Record<Lane, string> = { intake: "intake", build: "builder", qa: "qa", review: "reviewer", regress: "regress" };
+
+/** A QA or regress row with its evidence: `- C1: note (a.png, b.txt)`. */
+const evidenceRow = (c: { id: string; note: string; evidence: string[] }) => `- ${c.id}: ${c.note} (${c.evidence.join(", ")})`;
+
+/** A review finding: `- F1 (blocking) src/a.ts:3: why`. */
+const findingRow = (f: Finding) => `- ${f.id}${f.blocks ? " (blocking)" : " (note)"}${f.at ? ` ${f.at}` : ""}: ${f.why}`;
 
 /** What the previous round left for this lane: red checks, QA's FAIL rows, blocking findings, a refused file. */
 function earlier(cfg: Config, dir: string, job: Job): string {
@@ -25,20 +31,17 @@ function earlier(cfg: Config, dir: string, job: Job): string {
       parts.push(
         `Round ${r}: QA FAILED (evidence in ${path.relative(dir, qaDir(dir, r))}/):\n${qa.criteria
           .filter((c) => c.result === "FAIL" && !c.id.startsWith("R-"))
-          .map((c) => `- ${c.id}: ${c.note} (${c.evidence.join(", ")})`)
+          .map(evidenceRow)
           .join("\n")}`,
       );
     const rv = readReview(dir, r);
-    if ("findings" in rv && rv.verdict === "BLOCKING")
-      parts.push(
-        `Round ${r}: review BLOCKED:\n${rv.findings.map((f) => `- ${f.id}${f.blocks ? " (blocking)" : " (note)"}${f.at ? ` ${f.at}` : ""}: ${f.why}`).join("\n")}`,
-      );
+    if ("findings" in rv && rv.verdict === "BLOCKING") parts.push(`Round ${r}: review BLOCKED:\n${rv.findings.map(findingRow).join("\n")}`);
     const rg = path.join(regressDir(dir, r), "verdict.json");
     if (fs.existsSync(rg)) {
       const rows = failedFeatures(rg);
       if (rows.length)
         parts.push(
-          `Round ${r}: before the merge, Kitchen drove the features your change touches on ${target} with it merged, and they FAILED (evidence in ${path.relative(dir, regressDir(dir, r))}/; recipes in the verify skill's features/):\n${rows.map((x) => `- ${x.id}: ${x.note} (${x.evidence.join(", ")})`).join("\n")}\nYour change broke what another job built: fix it so both work.`,
+          `Round ${r}: before the merge, Kitchen drove the features your change touches on ${target} with it merged, and they FAILED (evidence in ${path.relative(dir, regressDir(dir, r))}/; recipes in the verify skill's features/):\n${rows.map(evidenceRow).join("\n")}\nYour change broke what another job built: fix it so both work.`,
         );
     }
     const m = path.join(rd, "merge.txt");
@@ -48,7 +51,7 @@ function earlier(cfg: Config, dir: string, job: Job): string {
   if (fs.existsSync(ck)) {
     const rs = JSON.parse(fs.readFileSync(ck, "utf8")) as { name: string; ok: boolean; tail: string }[];
     const bad = rs.find((x) => !x.ok);
-    if (bad) parts.push(`This round's checks FAILED (${bad.name}):\n${fence(bad.tail)}\n${bad.tail}\n${fence(bad.tail)}`);
+    if (bad) parts.push(`This round's checks FAILED (${bad.name}):\n${fenced(bad.tail)}`);
   }
   const refused = path.join(dir, "refused.txt");
   if (fs.existsSync(refused)) parts.push(`Kitchen refused the last ${job.stage} result: ${fs.readFileSync(refused, "utf8").trim()}`);
@@ -97,7 +100,7 @@ function redriveNote(dir: string, job: Job, ticketOnly = false): string {
       "",
       `Round ${r}'s QA passed these same criteria (its verdict, evidence and scripts are in ${rel}/ in the job folder). The job went back to Build since, so the code changed: re-drive each criterion the way round ${r} checked it (reuse its scripts and commands)${ticketOnly ? "" : " and the touched features' recipes below"}, on this round's app, and save fresh evidence here. Explore beyond that only where this round's change reaches something those checks don't.`,
       "",
-      qa.criteria.map((c) => `- ${c.id}: ${c.note} (${c.evidence.join(", ")})`).join("\n"),
+      qa.criteria.map(evidenceRow).join("\n"),
       "",
       "The review findings to check (below, when there are any) are the exception: drive each one's exact case, not the way an earlier round checked it.",
       "",
@@ -274,10 +277,7 @@ function catchUpNote(cfg: Config, dir: string, job: Job, lane: Lane, head?: stri
   const r = job.reviewed;
   if (!r || !head) return "";
   const rv = readReview(dir, r.round);
-  const findings =
-    "findings" in rv && rv.findings.length
-      ? rv.findings.map((f) => `- ${f.id}${f.blocks ? " (blocking)" : " (note)"}${f.at ? ` ${f.at}` : ""}: ${f.why}`).join("\n")
-      : "- none";
+  const findings = "findings" in rv && rv.findings.length ? rv.findings.map(findingRow).join("\n") : "- none";
   return [
     "## A catch-up: review what changed since the last review",
     "",

@@ -6,6 +6,7 @@ import { type Config, loadConfig, targetOf } from "../../config.ts";
 import { addFindings, findingProposal, proposeCheckFindings, qaFindings } from "../../inbox/findings.ts";
 import { appendLedger } from "../../ledger/append.ts";
 import { withFileLock } from "../../lock.ts";
+import { admitMap, mapUpdates } from "../../verify/admit.ts";
 import { runWorktree } from "../../verify/paths.ts";
 import { mapMode, skippedLine } from "../../verify/where.ts";
 import { fileTicket } from "../control.ts";
@@ -18,6 +19,7 @@ import { mergeToTarget } from "../staging.ts";
 import { findJob, jobDirOf, kitchenDir, listJobs, roundDir, updateJob } from "../store.ts";
 import { checkRunId, dropCheckCheckout } from "./checkouts.ts";
 import { type Finished, moveOn } from "./lane-end.ts";
+import { firstLine } from "./shared.ts";
 
 /**
  * ADR 0033 §4: each done check waiting for tooling whose every tooling proposal was run and whose job merged into the
@@ -72,7 +74,7 @@ export async function refileChecks(repo: string): Promise<string[]> {
       });
       writeReport(repo, done);
     } catch (e) {
-      const error = (e as Error).message.split("\n")[0];
+      const error = firstLine(e);
       said.push(`${old.id}  filing it again failed: ${error} (tried again on the next wave)`);
       await updateJob(repo, old.id, (j) => {
         if (j.check) j.check.refileError = error;
@@ -134,12 +136,12 @@ export async function closeCheck(repo: string, cfg: Config, job: Job, qa: QaVerd
     target,
     qaFolder: qd,
     findings: qa.findings,
-  }).catch((e: Error) => {
-    failed = e.message.split("\n")[0];
+  }).catch((e) => {
+    failed = firstLine(e);
     return [] as string[];
   });
   const { tooling, problems, words } = toolingOf(repo, job.id, job.round, qa.findings);
-  const map = await keepRecipes(repo, cfg, job, qd).catch((e: Error) => skippedLine(e.message.split("\n")[0]));
+  const map = await keepRecipes(repo, cfg, job, qd).catch((e) => skippedLine(firstLine(e)));
   await dropCheckCheckout(repo, job.id);
   const ids = new Set(criteria.map((c) => c.id));
   const pass = qa.criteria.filter((r) => ids.has(r.id) && r.result === "PASS").length;
@@ -203,7 +205,7 @@ async function proposeAgain(repo: string): Promise<string[]> {
       findings: qa.findings,
     }).then(
       (ids) => ({ ids }),
-      (e: Error) => ({ error: e.message.split("\n")[0] }),
+      (e) => ({ error: firstLine(e) }),
     );
     const moved = await updateJob(repo, j.id, (x) => {
       if (!x.check) return x;
@@ -239,7 +241,6 @@ async function proposeAgain(repo: string): Promise<string[]> {
  * throws for a map problem: it is the line, and the check is done anyway.
  */
 async function keepRecipes(repo: string, cfg: Config, job: Job, qd: string): Promise<string> {
-  const { admitMap, mapUpdates } = await import("../../verify/admit.ts");
   if (!mapUpdates(qd).length) return "";
   const wt = runWorktree(repo, checkRunId(job.id));
   const onto = job.check?.onto ?? "";

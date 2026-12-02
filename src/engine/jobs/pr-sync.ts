@@ -2,15 +2,14 @@
 import fs from "node:fs";
 import path from "node:path";
 import { type Config, loadConfig, targetOf } from "../../config.ts";
-import { commentOnMerge } from "../../inbox/comment.ts";
 import { moveJob } from "../control.ts";
-import { diffSize } from "../git.ts";
 import { type Job, type JobPr, prOpen } from "../machine.ts";
 import { writeReport } from "../report.ts";
 import { mergeToTarget, realGh, targetTip } from "../staging.ts";
-import { findJob, jobDirOf, kitchenDir, listJobs, roundDir, writeAtomic } from "../store.ts";
+import { jobDirOf, kitchenDir, listJobs, roundDir, writeAtomic } from "../store.ts";
 import { checking } from "./build-checks.ts";
-import { mergeFailed, prBodyOf, prOpened } from "./merge.ts";
+import { commentedOnMerge, mergeFailed, prBodyOf, prOpened } from "./merge.ts";
+import { diffFiles, stopApp } from "./shared.ts";
 
 /** How often `syncPrs` asks GitHub about open PRs, per repo (`kitchen job next` and the dashboard both call it). */
 export const PR_SYNC_SECS = 60;
@@ -65,7 +64,7 @@ async function syncPr(repo: string, cfg: Config, job: Job): Promise<string[]> {
     delete j.drive;
   };
   const stopped = lane ? ` (the ${lane} agent was stopped)` : "";
-  if ((s.state === "MERGED" || s.state === "CLOSED") && lane) await (await import("../../qa/app.ts")).appDown(repo, job.id).catch(() => {});
+  if ((s.state === "MERGED" || s.state === "CLOSED") && lane) await stopApp(repo, job.id);
   if (s.state === "MERGED") {
     const sha = s.mergeCommit?.oid ?? "";
     const line = `${job.id}  PR #${pr.number} merged on GitHub into ${target} (${sha.slice(0, 7)})${job.stage === "ready" ? "" : ` while it was in ${job.stage}`}${stopped}`;
@@ -81,9 +80,8 @@ async function syncPr(repo: string, cfg: Config, job: Job): Promise<string[]> {
         delete j.held;
       },
     });
-    writeReport(repo, moved, { diff: (await diffSize(repo, moved.base, moved.branch).catch(() => null))?.files });
-    const said = await commentOnMerge(repo, findJob(repo, job.id)).catch(() => []);
-    return [said.length ? `${line}; ${said.join("; ")}` : line];
+    writeReport(repo, moved, { diff: await diffFiles(repo, moved.base, moved.branch) });
+    return [await commentedOnMerge(repo, job.id, line)];
   }
   if (s.state === "CLOSED") {
     const moved = await moveJob(repo, job.id, "rejected", {
@@ -106,7 +104,7 @@ async function syncPr(repo: string, cfg: Config, job: Job): Promise<string[]> {
   if (!tip || tip === pr.onto || !pr.head) return [];
   const dir = jobDirOf(repo, job.id);
   const log = path.join(roundDir(dir, job.round), "merge.log");
-  const diff = (await diffSize(repo, job.base, pr.head).catch(() => null))?.files;
+  const diff = await diffFiles(repo, job.base, pr.head);
   const m = await mergeToTarget(repo, cfg, job, pr.head, { log, onCheck: checking(repo, job.id, log), prBody: (c) => prBodyOf(repo, cfg, job, c, diff) });
   const why = `${target} moved (${(pr.onto ?? "").slice(0, 7)} → ${tip.slice(0, 7)}) while PR #${pr.number} was open`;
   if (m.ok && m.via === "pr") return [(await prOpened(repo, cfg, job, m, pr.head, `${why}: merge check re-run → `)).line];

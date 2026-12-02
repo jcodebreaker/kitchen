@@ -20,6 +20,7 @@ import { dropCheckCheckout, dropIntakeCheckout } from "./checkouts.ts";
 import { type Finished, moveOn, refuseLane } from "./lane-end.ts";
 import { movedOthers, worktreeTampered } from "./lane-guards.ts";
 import { finishRegress, mergeOrHold } from "./merge.ts";
+import { firstLine, stopApp } from "./shared.ts";
 import { afterStreams, joinLane } from "./work-streams.ts";
 
 /**
@@ -28,14 +29,11 @@ import { afterStreams, joinLane } from "./work-streams.ts";
  */
 export async function finish(repo: string, id: string, o: { key?: string } = {}): Promise<Finished | { refused: string }> {
   // ADR 0029 §6: a check's findings that failed to be proposed, proposed again; said on this finish's line.
-  const again = await retryProposals(repo).catch((e: Error) => [`proposing again failed: ${e.message.split("\n")[0]}`]);
+  const again = await retryProposals(repo).catch((e) => [`proposing again failed: ${firstLine(e)}`]);
   const parent = findJob(repo, id).stream?.parent;
   const f = await finishLane(repo, id, o.key);
   // ADR 0047: a work stream's lane ended: its job goes to a person when the stream stopped, or joins once all are done.
-  const more =
-    parent && "line" in f
-      ? await afterStreams(repo, loadConfig(repo), parent).catch((e: Error) => [`${parent}  work streams: ${e.message.split("\n")[0]}`])
-      : [];
+  const more = parent && "line" in f ? await afterStreams(repo, loadConfig(repo), parent).catch((e) => [`${parent}  work streams: ${firstLine(e)}`]) : [];
   return "line" in f && (again.length || more.length) ? { ...f, line: [f.line, ...more, ...again].join("\n") } : f;
 }
 
@@ -155,7 +153,7 @@ async function finishLane(repo: string, id: string, key?: string): Promise<Finis
         }
         left = await unjoined(repo, job, streamsOf(repo, job.id));
       } catch (e) {
-        return refuseLane(repo, job, (e as Error).message.split("\n")[0]);
+        return refuseLane(repo, job, firstLine(e));
       }
       if (left.length) return refuseLane(repo, job, `${job.branch} lacks ${left.map((k) => k.branch).join(", ")}: every work stream is joined`);
     }
@@ -203,7 +201,7 @@ async function finishLane(repo: string, id: string, key?: string): Promise<Finis
   }
   if (lane === "qa" && isCheck(job)) return finishCheck(repo, cfg, job);
   if (lane === "qa") {
-    await (await import("../../qa/app.ts")).appDown(repo, job.id).catch(() => {});
+    await stopApp(repo, job.id);
     const qa = readQa(dir, job.round, criteriaOf(dir), { strict: true });
     if ("refused" in qa) return refuseLane(repo, job, `QA: ${qa.refused}`);
     if (qa.verdict === "INCOMPLETE") return qaIncomplete(repo, job, qa);
@@ -216,7 +214,7 @@ async function finishLane(repo: string, id: string, key?: string): Promise<Finis
         changes: changesOf(dir),
         message: `Map updates from QA (job ${job.id}, round ${job.round})`,
         cfg,
-      }).catch((e: Error) => ({ files: [], sha: null, changes: [], skipped: e.message.split("\n")[0] }) as Admitted);
+      }).catch((e) => ({ files: [], sha: null, changes: [], skipped: firstLine(e) }) as Admitted);
       if ("refused" in ad) return refuseLane(repo, job, `QA's map update: ${ad.refused}`);
       if (ad.files.length && !ad.skipped) writeMapChanges(dir, ad.changes);
       // ADR 0028 amendment: KEEP: no ends here, verified and not merged; the branch stays for `kitchen promote`.
@@ -324,7 +322,7 @@ async function qaIncomplete(repo: string, job: Job, qa: QaVerdict): Promise<Fini
  */
 async function finishCheck(repo: string, cfg: Config, job: Job): Promise<Finished> {
   const dir = jobDirOf(repo, job.id);
-  await (await import("../../qa/app.ts")).appDown(repo, job.id).catch(() => {});
+  await stopApp(repo, job.id);
   const criteria = criteriaOf(dir);
   const qa = readQa(dir, job.round, criteria, { check: true, strict: true });
   if ("refused" in qa) return refuseLane(repo, job, `QA: ${qa.refused}`);

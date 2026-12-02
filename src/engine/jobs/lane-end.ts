@@ -2,11 +2,12 @@
 import path from "node:path";
 import { appendLedger } from "../../ledger/append.ts";
 import { clearControl, moveJob, readControl } from "../control.ts";
-import { diffSize, revParse } from "../git.ts";
+import { revParse } from "../git.ts";
 import { BY_YOU, isLane, JOIN_LIMIT, type Job, type Lane, type Stage } from "../machine.ts";
 import { writeReport } from "../report.ts";
 import { findJob, jobDirOf, streamsOf, updateJob, worktreeOf, writeAtomic } from "../store.ts";
 import { type JoinState, readJoin, unjoined, writeJoin } from "../streams.ts";
+import { diffFiles } from "./shared.ts";
 
 /** Refused lane results in one stage before a person is asked. */
 export const MAX_TRIES = 3;
@@ -108,8 +109,7 @@ export async function moveOn(
   } else await clearControl(repo, job.id);
   // ADR 0047: a work stream has no Report of its own: its job's says what it did.
   if (["ready", "done", "needs-human", "rejected"].includes(moved.stage) && !moved.stream) {
-    const diff = moved.base ? await diffSize(repo, moved.base, moved.branch).catch(() => null) : null;
-    writeReport(repo, moved, { diff: diff?.files });
+    writeReport(repo, moved, { diff: moved.base ? await diffFiles(repo, moved.base, moved.branch) : undefined });
   }
   return { id: job.id, from, to: moved.stage, line };
 }

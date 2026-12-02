@@ -26,7 +26,7 @@ import { dropTrial, type MergeOutcome, mergeToTarget } from "../staging.ts";
 import { checksFile, findJob, jobDirOf, listJobs, roundDir, updateJob, writeAtomic } from "../store.ts";
 import { checking } from "./build-checks.ts";
 import { closeRun, type Finished, moveOn, refuseLane, type Who } from "./lane-end.ts";
-import { fence } from "./text.ts";
+import { diffFiles, fenced, stopApp } from "./shared.ts";
 
 /** Keeps a trial merge waiting for its regress lane alive (the worktree can be made again from it). */
 const driveRef = (id: string) => `refs/kitchen/drive/${id}`;
@@ -131,7 +131,7 @@ async function gateMerge(repo: string, cfg: Config, job: Job, head: string, who:
         .join("; ")}): put those recipes back`,
     });
   const log = path.join(roundDir(dir, job.round), "merge.log");
-  const diff = (await diffSize(repo, job.base, head).catch(() => null))?.files;
+  const diff = await diffFiles(repo, job.base, head);
   // ADR 0043: with qa.scope: ticket the trial merge and its checks run as ever, but no feature is driven: the ones it
   // touches are only named in the line.
   const notDriven: string[] = [];
@@ -184,9 +184,13 @@ async function merged(
       delete j.drive;
     },
   });
-  // ADR 0022 §5: a job from a GitHub issue says on the issue that it merged (best effort; never closes it).
-  const said = await commentOnMerge(repo, findJob(repo, job.id)).catch(() => []);
-  return said.length ? { ...f, line: `${f.line}; ${said.join("; ")}` } : f;
+  return { ...f, line: await commentedOnMerge(repo, job.id, f.line) };
+}
+
+/** ADR 0022 §5: a job from a GitHub issue says on the issue that it merged (best effort; never closes it). The line, with what was said. */
+export async function commentedOnMerge(repo: string, id: string, line: string): Promise<string> {
+  const said = await commentOnMerge(repo, findJob(repo, id)).catch(() => []);
+  return said.length ? `${line}; ${said.join("; ")}` : line;
 }
 
 /**
@@ -206,7 +210,7 @@ export async function prOpened(
   const line = `${job.id}  ${extra}PR #${pr.number} into ${targetOf(cfg, job)}${pr.url ? ` (${pr.url})` : ""}, merge check green on ${(pr.onto ?? "").slice(0, 7)}: ${PR_OPEN_WORDS}`;
   if (job.stage === "ready") {
     const j = await updateJob(repo, job.id, (x) => ({ ...x, pr, held: PR_OPEN_WORDS, drive: undefined }));
-    writeReport(repo, j, { diff: (await diffSize(repo, j.base, j.branch).catch(() => null))?.files });
+    writeReport(repo, j, { diff: await diffFiles(repo, j.base, j.branch) });
     return { id: job.id, from: "ready" as Lane, to: null, line };
   }
   return moveOn(repo, job, "ready", line, {
@@ -262,7 +266,7 @@ export async function mergeFailed(
   const cfg = loadConfig(repo);
   const target = targetOf(cfg, job);
   // The red check's last lines go with it: the next builder reads them (an e2e suite's failure says what broke).
-  writeAtomic(path.join(roundDir(dir, job.round), "merge.txt"), `${m.why}\n${m.tail ? `${fence(m.tail)}\n${m.tail}\n${fence(m.tail)}\n` : ""}`);
+  writeAtomic(path.join(roundDir(dir, job.round), "merge.txt"), `${m.why}\n${m.tail ? `${fenced(m.tail)}\n` : ""}`);
   const targetAhead = !!(m.onto && head) && (await git(repo, ["merge-base", "--is-ancestor", m.onto, head], { allowFail: true })).code !== 0;
   if (m.back && isCatchUp({ cause: m.cause, greenAlone: greenAlone(dir, job.round), stagingAhead: targetAhead, mergeOnly: m.mergeOnly })) {
     if (outOfCatchUps(job))
@@ -301,7 +305,7 @@ export async function mergeFailed(
 export async function finishRegress(repo: string, cfg: Config, job: Job): Promise<Finished> {
   const dir = jobDirOf(repo, job.id);
   const d = job.drive;
-  await (await import("../../qa/app.ts")).appDown(repo, job.id).catch(() => {});
+  await stopApp(repo, job.id);
   if (!d) return refuseLane(repo, job, "no trial merge recorded for this job (it passes review first)");
   const v = readFeatureVerdict(regressDir(dir, job.round), d.features);
   if ("refused" in v) return refuseLane(repo, job, `regress: ${v.refused}`);
@@ -324,7 +328,7 @@ export async function finishRegress(repo: string, cfg: Config, job: Job): Promis
     });
   }
   const log = path.join(roundDir(dir, job.round), "merge.log");
-  const diff = (await diffSize(repo, job.base, d.head).catch(() => null))?.files;
+  const diff = await diffFiles(repo, job.base, d.head);
   const m = await mergeToTarget(repo, cfg, job, d.head, {
     log,
     // ADR 0043: qa.scope set to ticket while this lane drove: the new merge isn't driven again.
