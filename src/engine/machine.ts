@@ -251,6 +251,20 @@ export type Job = {
   /** When the person promoted it (`kitchen promote`): Review → merge check → merge into its target. */
   promoted?: string;
   /**
+   * ADR 0047: a work stream: a child job `<parent>.s<n>` that builds one part of its parent's ticket on its own branch
+   * and worktree. Its name is intake's; it ends at done after Build (the checks run on the join), never QA or a merge.
+   */
+  stream?: { parent: string; n: number; name: string };
+  /**
+   * ADR 0047: a job split into work streams: its children's ids, and the join's phase. `build`: the streams build (the
+   * job waits in Build). `join`: Kitchen merged them and a join lane (a builder on the job branch) makes the join work;
+   * `joins` counts those lanes (JOIN_LIMIT, then needs-human; never a round). `joined`: the join passed its checks;
+   * later rounds use one builder on the job branch.
+   */
+  streams?: { ids: string[]; phase: "build" | "join" | "joined"; joins?: number };
+  /** ADR 0047: why intake's `## Work streams` wasn't used: the job is one stream. */
+  streamsNote?: string;
+  /**
    * ADR 0046 §4: review findings the person let through (`kitchen job overrule`), each with their own words: QA no
    * longer checks them and later reviews don't block on them again.
    */
@@ -298,6 +312,13 @@ export function isCatchUp(f: { cause?: "conflict" | "checks"; greenAlone: boolea
   return f.cause === "conflict" || (f.cause === "checks" && !f.mergeOnly && f.greenAlone && f.stagingAhead);
 }
 
+/** ADR 0047: join lanes a split job may take before it goes to a person. A join lane is no round. */
+export const JOIN_LIMIT = 2;
+/** ADR 0047: the id of a job's n-th work stream (`007-renew.s2`); its branch is `kitchen/<that id>`. */
+export const streamId = (parent: string, n: number) => `${parent}.s${n}`;
+/** ADR 0047: a job whose work streams build now: it waits in Build until every one is done. */
+export const streamsBuilding = (j: Pick<Job, "stage" | "streams">) => j.stage === "build" && j.streams?.phase === "build";
+
 /** Rounds used in the current budget. */
 export const roundsUsed = (j: Pick<Job, "round" | "roundStart">) => j.round - j.roundStart + 1;
 /** Pure: the budget is spent, so a failed QA or review goes to a person instead of another round. */
@@ -306,7 +327,9 @@ export const outOfRounds = (j: Pick<Job, "round" | "roundStart" | "roundLimit">)
 export class MoveRefused extends Error {}
 
 /** Pure: why `from → to` is refused, or null when the table allows it. */
-export function refuse(j: Pick<Job, "stage" | "pausedFrom"> & Partial<Pick<Job, "escalatedFrom">>, to: Stage): string | null {
+export function refuse(j: Pick<Job, "stage" | "pausedFrom"> & Partial<Pick<Job, "escalatedFrom" | "stream">>, to: Stage): string | null {
+  // ADR 0047: the one move off the table: a work stream is done after its Build (its job's join takes it from there).
+  if (j.stream && j.stage === "build" && to === "done") return null;
   if (!(STAGES as readonly string[]).includes(to)) return `no stage ${to}`;
   if (!MOVES[j.stage].includes(to)) return `${j.stage} → ${to} is not a move Kitchen makes (from ${j.stage}: ${MOVES[j.stage].join(", ") || "none"})`;
   if (j.stage === "paused" && to !== "rejected" && j.pausedFrom && to !== j.pausedFrom) return `a paused job resumes in ${j.pausedFrom}, not ${to}`;
@@ -363,6 +386,8 @@ export function move(j: Job, to: Stage, o: { reason?: string; now?: Date; catchU
   if (j.stage === "needs-human") {
     delete n.escalatedFrom;
     delete n.catchUps;
+    // ADR 0047: the person answered: the join lanes start counting again.
+    if (n.streams?.joins) n.streams = { ...n.streams, joins: 0 };
     n.roundStart = n.round;
   }
   if (to === "paused") {

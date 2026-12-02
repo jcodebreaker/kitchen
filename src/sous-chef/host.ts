@@ -179,6 +179,7 @@ export async function sousChef(o: { model?: string; cli: string; tickMs?: number
   // Whether the session answers: its last turn, and since when something handed to it waits for a turn.
   let lastTurn: string | undefined;
   let waiting: string | undefined;
+  let lastOutput: string | undefined;
   const hand = (item: { id: string; text: string; person?: true }) => {
     queue.push(item);
     waiting ??= new Date().toISOString();
@@ -194,6 +195,7 @@ export async function sousChef(o: { model?: string; cli: string; tickMs?: number
       ...(sessionId ? { session: sessionId } : {}),
       ...(lastTurn ? { lastTurn } : {}),
       ...(waiting ? { waiting } : {}),
+      ...(lastOutput ? { lastOutput } : {}),
     });
 
   const seenFile = path.join(dir, "seen.json");
@@ -282,6 +284,7 @@ export async function sousChef(o: { model?: string; cli: string; tickMs?: number
           const e = JSON.parse(l) as { type?: string; subtype?: string; session_id?: string };
           if (e.type === "system" && e.subtype === "init" && e.session_id) sessionId = e.session_id;
         } catch {}
+        lastOutput = new Date().toISOString();
         if (finalLine(l)) {
           lastTurn = new Date().toISOString();
           waiting = undefined;

@@ -6,12 +6,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, test } from "vitest";
-import { handBack, overrule, RESTART_LIMIT, restart } from "../engine/control.ts";
-import type { Job } from "../engine/machine.ts";
-import { createJob, findJob, jobDirOf, updateJob } from "../engine/store.ts";
+import { handBack, heardIn, overrule, RESTART_LIMIT, restart } from "../engine/control.ts";
+import { type Job, streamId } from "../engine/machine.ts";
+import { createJob, createStream, findJob, jobDirOf, updateJob } from "../engine/store.ts";
 import { appendLedger } from "../ledger/append.ts";
 import { processStart } from "../lock.ts";
-import { type Stopped, stoppedFile, withoutSousChef } from "../run/orchestrator.ts";
+import { run, type Stopped, stoppedFile, withoutSousChef } from "../run/orchestrator.ts";
 import { wake } from "../run/wake.ts";
 import { detect, look, NOTHING_SEEN, QUIET_MS, STOPPED_COOLDOWN_MS } from "./events.ts";
 import { REMIND_AFTER_MS, reminderDue, waitOf } from "./notify.ts";
@@ -141,18 +141,63 @@ test("a repo Sous-chef never saw is a first look (no storm), and a failed look k
   assert.deepEqual(kept, { ...seen, said: seen.said ?? {} });
 });
 
-test("restarts: at most two of a lane in a round, then the job goes to the person", async () => {
+/** A build lane whose session is a real process of its own (a restart ends its group), quiet for 11 minutes. */
+async function quietLane() {
   const child = spawn("sleep", ["60"], { detached: true, stdio: "ignore" });
   await new Promise((r) => setTimeout(r, 200));
-  const { repo, id } = await fixture("build", { session: { pid: child.pid as number, start: processStart(child.pid as number) }, ago: QUIET_MS + 60_000 });
-  for (let k = 0; k < RESTART_LIMIT; k++)
-    appendLedger(repo, { job: id, stage: "build", round: 1, event: "restart", key: `${id}/restart/${k}`, detail: { lane: "build" } });
+  const f = await fixture("build", { session: { pid: child.pid as number, start: processStart(child.pid as number) }, ago: QUIET_MS + 60_000 });
+  return { ...f, child };
+}
+const asSousChef = async <T>(f: () => Promise<T>): Promise<T> => {
+  process.env.KITCHEN_SOUS_CHEF = "1";
+  try {
+    return await f();
+  } finally {
+    delete process.env.KITCHEN_SOUS_CHEF;
+  }
+};
+
+test("restarts: Sous-chef's two of a lane in a round since the person last answered, then the job goes to the person", async () => {
+  const { repo, id, child } = await quietLane();
+  const restarted = (t: string, k: string) =>
+    appendLedger(repo, { t, job: id, stage: "build", round: 1, event: "restart", key: `${id}/restart/${k}`, detail: { lane: "build" } });
+  restarted("2026-01-01T10:00:00.000Z", "a");
+  restarted("2026-01-01T10:30:00.000Z", "b");
+  // The person answered the job since (it left needs-human): Sous-chef's count starts again.
+  appendLedger(repo, { t: "2026-01-01T11:00:00.000Z", job: id, stage: "needs-human", round: 1, event: "move", key: `${id}/m5`, result: "build" });
+  assert.equal(await asSousChef(() => restart(repo, id, () => {})), 0, "under the cap again");
+  // Its lane open again, quiet; two restarts since the answer: the third goes to the person.
+  const again = await quietLane();
+  await updateJob(repo, id, (j) => ({ ...j, running: findJob(again.repo, again.id).running }));
+  restarted(new Date().toISOString(), "c");
   const said: string[] = [];
-  assert.equal(await restart(repo, id, (x) => said.push(x)), 1);
+  assert.equal(await asSousChef(() => restart(repo, id, (x) => said.push(x))), 1);
   assert.match(said.join("\n"), /2 restarts in round 1 already → needs-human/);
   assert.equal(findJob(repo, id).stage, "needs-human");
   await new Promise((r) => setTimeout(r, 300));
-  assert.equal(child.exitCode !== null || child.signalCode !== null, true, "its session ended");
+  for (const c of [child, again.child]) assert.ok(c.exitCode !== null || c.signalCode !== null, "its session ended");
+});
+
+test("restarts: the person's own are never capped", async () => {
+  const { repo, id } = await quietLane();
+  for (let k = 0; k < RESTART_LIMIT + 3; k++)
+    appendLedger(repo, { job: id, stage: "build", round: 1, event: "restart", key: `${id}/restart/${k}`, detail: { lane: "build" } });
+  assert.equal(await restart(repo, id, () => {}), 0);
+  assert.equal(findJob(repo, id).stage, "build");
+});
+
+test("--person words: by word, across the person's consecutive lines, only since the question; a bare yes only as the answer", () => {
+  const said = [
+    { at: "2026-01-01T10:00:01Z", text: "Hmm. Let it through —" },
+    { at: "2026-01-01T10:00:05Z", text: "and file paging as its own ticket…" },
+  ];
+  assert.ok(heardIn("let it through, and file paging", said, []), "punctuation, dashes, ellipses and two lines");
+  assert.ok(heardIn("Let it through", [], [{ at: "2026-01-01T10:01:00Z", text: "let it through!" }]), "on the job's thread");
+  assert.ok(!heardIn("let it go through", said, []));
+  assert.ok(!heardIn("yes", said, []), "a bare yes that wasn't their answer");
+  assert.ok(heardIn("yes", [{ at: "2026-01-01T10:00:01Z", text: "Yes." }, ...said], []), "their whole first answer");
+  assert.ok(heardIn("1", [{ at: "2026-01-01T10:00:01Z", text: "1" }], []));
+  assert.ok(!heardIn("1", [{ at: "2026-01-01T10:00:01Z", text: "option 1 please" }], []));
 });
 
 test("from Sous-chef's session, --person must be words the person said", async () => {
@@ -170,6 +215,18 @@ test("from Sous-chef's session, --person must be words the person said", async (
   } finally {
     delete process.env.KITCHEN_SOUS_CHEF;
   }
+});
+
+test("Sous-chef's session never starts a run the person stopped; a --stop with nothing to stop marks nothing", async () => {
+  const { repo } = await fixture("intake");
+  writeStopped(repo, []);
+  const said: string[] = [];
+  assert.equal(await asSousChef(() => run(repo, { detach: true }, (x) => said.push(x))), 2);
+  assert.match(said.join("\n"), /the person stopped/);
+  assert.ok(fs.existsSync(stoppedFile(repo)), "the person's stop stays");
+  const idle = await fixture("intake");
+  assert.equal(await run(idle.repo, { stop: true }, () => {}), 0);
+  assert.ok(!fs.existsSync(stoppedFile(idle.repo)), "nothing was stopped");
 });
 
 test("a run Sous-chef starts is no Sous-chef: its marker and its kitchen shim stay behind", () => {
@@ -191,6 +248,52 @@ test("the heartbeat says when Sous-chef is woken and takes no turn", () => {
   assert.match(s.text, /not responding/);
   writeBeat({ ...beat, lastTurn: new Date(now).toISOString() });
   assert.ok(sousChefStatus(now).responding);
+  // A long turn still streaming is working: woken long ago, output a minute ago.
+  writeBeat({ ...beat, waiting: new Date(now - NO_TURN_MS - 60_000).toISOString(), lastOutput: new Date(now - 60_000).toISOString() });
+  assert.ok(sousChefStatus(now).responding);
+});
+
+test("work streams: a stream's quiet lane is news that names its job; its restart and note land on the job", async () => {
+  const child = spawn("sleep", ["60"], { detached: true, stdio: "ignore" });
+  await new Promise((r) => setTimeout(r, 200));
+  const { repo, id } = await fixture("build");
+  const parent = await updateJob(repo, id, (j) => ({ ...j, streams: { ids: [streamId(id, 2)], phase: "build" as const } }));
+  const sid = streamId(id, 2);
+  const stream = "activity/m0-build-1.jsonl";
+  createStream(
+    repo,
+    { ...parent, id: sid, stream: { parent: id, n: 2, name: "api" }, streams: undefined, branch: `kitchen/${sid}`, agentRuns: [], moves: 0 },
+    {},
+  );
+  fs.mkdirSync(path.join(jobDirOf(repo, sid), "activity"), { recursive: true });
+  fs.writeFileSync(path.join(jobDirOf(repo, sid), stream), "{}\n");
+  const old = new Date(Date.now() - QUIET_MS - 60_000);
+  fs.utimesSync(path.join(jobDirOf(repo, sid), stream), old, old);
+  await updateJob(repo, sid, (j) => ({
+    ...j,
+    stage: "build",
+    running: {
+      lane: "build",
+      at: old.toISOString(),
+      key: `${sid}/m0/build/1`,
+      stream,
+      session: { pid: child.pid as number, start: processStart(child.pid as number) },
+    },
+  }));
+  const e = detect(NOTHING_SEEN, [look(repo)], new Date(), true).events.filter((x) => x.kind === "quiet");
+  assert.equal(e.length, 1);
+  assert.equal(e[0].job, sid);
+  assert.equal(e[0].parent, id);
+  assert.match(e[0].text, /· 0\d+ "Reserve a book" · work stream s2 "api": the build agent made no new step/);
+  process.env.KITCHEN_SOUS_CHEF = "1";
+  try {
+    assert.equal(await restart(repo, sid, () => {}, { note: "s2 went quiet; restarted it" }), 0);
+  } finally {
+    delete process.env.KITCHEN_SOUS_CHEF;
+  }
+  assert.equal(findJob(repo, sid).running, null, "its lane closed, to start again");
+  assert.match(fs.readFileSync(path.join(jobDirOf(repo, id), "notes.jsonl"), "utf8"), /s2 went quiet/);
+  assert.ok(!fs.existsSync(path.join(jobDirOf(repo, sid), "notes.jsonl")), "never on the stream's own folder");
 });
 
 test("moves: needs-human, needs-info, a round and a merge are said when they happen, not on the first look", async () => {
@@ -265,6 +368,14 @@ test("the guard hook: Sous-chef never merges, never pushes to staging or main, a
     "node /k/dist/cli.js merge 4",
     "gh pr merge 12 --squash",
     "kitchen promote 006",
+    "kitchen job --repo /r start 3 build",
+    "kitchen --repo /r job --note start finish 3",
+    "kitchen run",
+    "kitchen run --detach --repo /r",
+    "npx devkitchen --yes run --max-usd 5",
+    "gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }'",
+    "kitchen merge 004-x.s2",
+    "kitchen job start 004-x.s1 build",
     "kitchen job start 004 build",
     "kitchen job finish 004 --key k",
     "kitchen job next --json",
@@ -278,6 +389,9 @@ test("the guard hook: Sous-chef never merges, never pushes to staging or main, a
   ])
     assert.match(String(guard(bash(c), env)), /Blocked by Kitchen/, c);
   for (const c of [
+    "kitchen run --wake --repo /x",
+    "kitchen run --stop",
+    "kitchen note 4 --note start 'quiet'",
     "kitchen status --repo /x",
     "kitchen job restart 004 --note 'quiet'",
     "kitchen job show 4 --json",

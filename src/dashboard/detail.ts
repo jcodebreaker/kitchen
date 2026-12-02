@@ -10,12 +10,12 @@ import { checkFindingKey, criteriaOf, qaDir, readQa } from "../engine/lanes.ts";
 import { type AgentRunRef, CATCH_UP_LIMIT, isActive, isCheck, type Job, type Lane, prOpen, STAGES, type Stage } from "../engine/machine.ts";
 import { deliveryOf, type Message, readMessages } from "../engine/messages.ts";
 import { readNotes } from "../engine/notes.ts";
-import { findJob, jobDirOf } from "../engine/store.ts";
+import { findJob, jobDirOf, listJobs } from "../engine/store.ts";
 import { listItems, listProposals } from "../inbox/store.ts";
 import { type LedgerLine, readLedger } from "../ledger/append.ts";
 import { askOf } from "../sous-chef/notify.ts";
 import { activityOf, type Ev } from "./activity.ts";
-import { AGENT_NAMES, agentOf, type Crit, critOf, liveStreams, questionOf, STAGE_NAMES, stateOf } from "./data.ts";
+import { AGENT_NAMES, agentOf, type Crit, critOf, liveStreams, questionOf, STAGE_NAMES, type StreamRow, stateOf, streamRows } from "./data.ts";
 
 export type Seg = {
   stage: Stage;
@@ -33,7 +33,11 @@ export type Seg = {
   sk?: string[];
   /** ADR 0045: the step path: each agent session in this step, oldest first. */
   runs: Run[];
+  /** ADR 0047: on the Build step of a job intake split, its work streams: each builder's live line and its sessions. */
+  streams?: StreamStep[];
 };
+/** ADR 0047: a work stream on its job's Build step: its row, and its builder's sessions (each opens its conversation). */
+export type StreamStep = StreamRow & { runs: Run[] };
 /** ADR 0045: one agent session, a row on the step path; its conversation is its own activity and what you said to it. */
 export type Run = {
   key: string;
@@ -53,6 +57,8 @@ export type Run = {
   calls: number;
   /** Your messages to it, with how each is read, for its row. */
   you: { t: string; status: string }[];
+  /** ADR 0047: the job whose session it is, when not the job shown (a work stream's): a steer to it goes there. */
+  job?: string;
 };
 export type MsgEv =
   | { c: "you"; t: string; at: string; kind: Message["kind"]; status: string; sent: boolean; to?: string }
@@ -194,6 +200,24 @@ function runOf(dir: string, j: Job, r: AgentRunRef, roots: string[]): Run {
   };
 }
 
+/** ADR 0047: a work stream's row with its builder's sessions, and the person's messages to each, as any run's. */
+function streamStep(repo: string, x: StreamRow, all: Job[]): StreamStep {
+  const k = all.find((y) => y.id === x.id);
+  if (!k) return { ...x, runs: [] };
+  const dir = jobDirOf(repo, k.id);
+  const nm = `Builder ${x.n} · ${x.name}`;
+  const runs = k.agentRuns.map((r) => ({ ...runOf(dir, k, r, [k.worktree, repo]), nm, job: k.id }));
+  for (const m of readMessages(dir)) {
+    const run = m.to ? runs.find((r) => r.key === m.to) : undefined;
+    if (!run) continue;
+    const status = msgStatus(m, k, nm);
+    run.you.push({ t: m.text, status });
+    const i = run.evs.findIndex((e) => !!e.at && e.at > m.at);
+    run.evs.splice(i < 0 ? run.evs.length : i, 0, { c: "you", t: m.text, at: m.at, kind: m.kind, status, sent: m.status === "sent", to: m.to });
+  }
+  return { ...x, runs };
+}
+
 export async function detail(repo: string, ref: string): Promise<Detail> {
   const j: Job = findJob(repo, ref);
   const dir = jobDirOf(repo, j.id);
@@ -330,6 +354,11 @@ export async function detail(repo: string, ref: string): Promise<Detail> {
     t: `${j.from ? `Filed from the Outer loop · ${j.from.label}` : j.check?.filedBy === "schedule" ? `Filed by its schedule (${often(j.check.every)})` : "Filed by you (New ticket)"}${target !== defaultTarget ? ` · into ${target}` : ""}`,
     at: j.startedAt,
   });
+  // ADR 0047: the streams nest under the Build step they were built in (the first one: later rounds are one builder's).
+  const all = listJobs(repo);
+  const streams = streamRows(repo, j, all);
+  const build = tl.find((s) => s.stage === "build");
+  if (streams && build) build.streams = streams.map((x) => streamStep(repo, x, all));
   const tested = testedLine(j);
   return {
     id: j.id,

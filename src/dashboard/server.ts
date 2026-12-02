@@ -31,6 +31,7 @@ import path from "node:path";
 import { loadConfig } from "../config.ts";
 import { JOB_ID, jobDirOf, scanJobs } from "../engine/store.ts";
 import { type Listing, listModels } from "../models/models.ts";
+import { withoutSousChef } from "../run/orchestrator.ts";
 import { KITCHEN_VERSION, staleWatch } from "../version.ts";
 import { act, BadRequest } from "./actions.ts";
 import { branchesOf } from "./branches.ts";
@@ -349,7 +350,7 @@ export async function restartDashboard(
     return 1;
   }
   const node = [...(o.execArgv ?? process.execArgv), o.cli];
-  const env = { ...process.env, KITCHEN_HOME: home };
+  const env = { ...withoutSousChef(process.env), KITCHEN_HOME: home };
   fs.mkdirSync(home, { recursive: true });
   // This build's dashboard must load before the old one goes.
   const can = spawnSync(process.execPath, [...node, "dashboard", "--check"], { encoding: "utf8", env, cwd: priv ? served : home, timeout: 60_000 });

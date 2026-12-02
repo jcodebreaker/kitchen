@@ -130,6 +130,11 @@ export async function run(
     for (const l of sched.laneCommands(cfg, o.maxUsd ?? cfg.agent.max_usd)) out(l);
     return 0;
   }
+  // ADR 0046: a run the person stopped is theirs to start again; never Sous-chef's (wake or not).
+  if (process.env.KITCHEN_SOUS_CHEF === "1" && readStopped(repo)) {
+    out("kitchen run: the person stopped this repo's run (kitchen run --stop or Ctrl-C): they start it again. Nothing started.");
+    return 2;
+  }
   // Inside a session Kitchen started (it sets KITCHEN_ORCHESTRATOR), a second run would find itself "already running".
   if (process.env.KITCHEN_ORCHESTRATOR) {
     out(
@@ -273,10 +278,11 @@ function groupOf(pid: number): number | null {
  */
 async function stopRun(repo: string, out: Out, waitMs = 10_000): Promise<number> {
   const live = liveRun(repo);
-  // ADR 0046: the person's stop, which Sous-chef leaves alone (not when Sous-chef's own session stops a run).
-  if (process.env.KITCHEN_SOUS_CHEF !== "1") markStopped(repo);
   const open = () => listJobs(repo).flatMap((j) => (j.running?.session && !j.running.session.ended && ownerAlive(j.running.session) ? [j] : []));
   const lanes = open().map((j) => `${j.id} ${j.running?.lane}`);
+  // ADR 0046: the person's stop, which Sous-chef leaves alone (not when Sous-chef's own session stops a run, nor when
+  // there was nothing to stop).
+  if (process.env.KITCHEN_SOUS_CHEF !== "1" && (live || lanes.length)) markStopped(repo);
   if (live) {
     // ADR 0030: killed only when positively that run (a start an earlier Kitchen stored may not be judged).
     if (!sameProcess(live)) {

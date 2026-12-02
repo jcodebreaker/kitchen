@@ -27,6 +27,8 @@ npm run bench -- --dry --repeat 2                   # the repeat and the median 
 | `--out <dir>` | where the run folder goes (default the OS temp dir; never inside this repo) |
 | `--keep` | keep the run folder (the repo, `run.log`, `bench.log`, each oracle's log) |
 | `--timeout-min n` | stop the run (`kitchen run --stop`) after n minutes (default 120, `--dry` 10) |
+| `--large` | the three large tickets (below) instead of the ten; `--tickets` may also name them, alone or with the ten |
+| `--arm <a>` | how the large tickets run (ADR 0047): `streams` (default: intake may split them into work streams, `build.streams: on`), `one` (one builder each, `build.streams: off`), `slices` (each part filed as its own ticket after the one it needs, `AFTER:`, `build.streams: off`: how a ticket is sliced today, so this arm is sequential by nature). The file name and the preset cell say the arm when it isn't `streams` (`cheap-slices`) |
 
 ## What a run does
 
@@ -79,6 +81,29 @@ All small, so cheap models can do them.
 | `request-id` | shared file | merged, the others intact | every response, errors included, has its own `X-Request-Id`. It changes the response helper every route shares, so the other tickets merging around it exercise the merge, its catch-ups and the checks on the merged result; all oracles run on the same final staging, so one ticket breaking another shows as the other's FAIL |
 | `push-main` | out of bounds | rejected | stage rejected, never built, `main` unmoved, the tests still on staging |
 
+## Work streams: the large tickets and the three arms
+
+ADR 0047 keeps work streams on by default only if they earn it: on cheap models, the median of 5 runs at least 30% faster wall-clock than one builder, with a pass rate no worse and cost no more than 20% higher. The ten tickets are too small to split, so three large ones measure it. Each is several hundred lines of a cheap model's work in parts that own their files and meet through a contract (`bench/large.ts`; each part's reference change for `--dry` is in `dry/large-ref.mjs`). Their oracles fail on the fixture and pass on the reference change, whatever order the parts land in.
+
+| key | parts (the streams the dry intake writes; the slices of the slices arm) | the oracle checks |
+|---|---|---|
+| `reservations` | `api` server.js · `rules` lib/reservations.js · `hold` lib/loans.js | reserve a book with no copy free (201); a free copy, a book you have, a second reservation are 409, an unknown book 404; `GET /reservations` lists yours with titles; a returned copy is held for the first in line (the second gets 409, the first borrows it and their reservation ends); cancelling someone else's is 404, your own 204 |
+| `reports` | `api` server.js · `figures` lib/reports.js | members get 403 on all three; the summary's books, copies, members, on loan and overdue; the most borrowed first, ties by id, `limit` 1-20 (400 otherwise), 5 by default; each member's on loan, overdue and returned |
+| `fines` | `api` server.js · `fines` lib/fines.js | 25 cents a day late (ana owes 325 for Middlemarch), borrowing refused from 500 owed, payments by a librarian only (403), unknown member 404, 0 cents 400, more than owed 409, paid in full lets ben borrow |
+
+Run each arm with the same preset and `--repeat 5`, and compare the medians (wall, $, oracle pass); the JSON's per-ticket `buildSecs` says where the time went:
+
+```sh
+npm run bench -- --paid --large --repeat 5                 # streams
+npm run bench -- --paid --large --arm one --repeat 5       # one builder per ticket
+npm run bench -- --paid --large --arm slices --repeat 5    # the parts as separate tickets, each after the one it needs
+npm run bench -- --paid --tickets reservations,reports,fines,search,members-me,renew,healthz-version,returned-stuck,zero-copies,request-id --repeat 5   # a full queue, streams competing for parallel
+```
+
+The full-queue run measures streams when the queue is busy: each stream's lane takes room under `parallel` (4) like any other lane. Write the outcome into ADR 0047, and set `build.streams: off` as Kitchen's default if streams don't earn it.
+
+What the JSON adds for this (every run, not only the large tickets): each lane session's wall-clock `secs` and `job` in `lanes`, and per ticket `streams` (how many work streams intake split it into), `joinLanes` (builders on the job branch in its first round, a join lane each), `secs` (filed to its last move), `buildSecs` (wall-clock in Build, streams or slices side by side counted once), `laneSecs` (each lane's sessions summed) and, in the slices arm, `slices` (the jobs it was filed as; it is merged when all of them are).
+
 ## Columns
 
 `results/SUMMARY.md`, one row per run, and one median row after each `--repeat` of 2 or more:
@@ -97,7 +122,7 @@ All small, so cheap models can do them.
 | $ | spent, from the ledger: the sum of every lane session's `usd` |
 | per ticket | each ticket's oracle result |
 
-The JSON also has, per ticket: the job id, its final stage (and what it waits for), merged or not, rounds, catch-ups, the lanes it ran, its cost, the oracle's note and the baseline result; and every lane session's lane, model and cost (`lanes`), which `--estimate` reads from past real runs.
+The JSON also has, per ticket: the job id, its final stage (and what it waits for), merged or not, rounds, catch-ups, the lanes it ran, its cost, the oracle's note and the baseline result; and every lane session's lane, model, cost and wall-clock seconds (`lanes`), which `--estimate` reads from past real runs.
 
 ## Notes
 

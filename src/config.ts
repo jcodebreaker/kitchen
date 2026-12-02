@@ -100,6 +100,14 @@ export const ConfigSchema = z
       .strict()
       .prefault({}),
     /**
+     * ADR 0047: `streams: on` lets intake split a ticket into 2-5 work streams, each built by its own builder at once
+     * (child jobs), then joined onto the job branch; `off`: one builder per ticket. `true`/`false` read as on/off.
+     */
+    build: z
+      .object({ streams: z.preprocess((v) => (v === true ? "on" : v === false ? "off" : v), z.enum(["on", "off"])).default("on") })
+      .strict()
+      .prefault({}),
+    /**
      * ADR 0043: what a job's QA and merge check drive. `ticket+recipes`: the criteria, plus the touched features'
      * recipes (advisory, ADR 0035) in QA and on the trial merge (the regress lane). `ticket`: only the criteria; the
      * trial merge and its checks still run, but no feature is driven: that is the sweep's and the verify runs' work.

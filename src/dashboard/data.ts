@@ -347,9 +347,58 @@ export type JobCard = {
   verified: string | null;
   /** It can be promoted now (`kitchen promote`, the `promote` action): done, KEEP: no, not merged. */
   promotable: boolean;
+  /** ADR 0047: its work streams, each with its live line (nested under Build), when intake split it; else null. */
+  streams: StreamRow[] | null;
   /** ADR 0046: Sous-chef's question for the person, still open (the job shows in Needs you with it); null otherwise. */
   sousAsk: { text: string; at: string } | null;
 };
+
+/** ADR 0047: one work stream as the dashboard nests it under its job's Build: its builder's state and live line. */
+export type StreamRow = {
+  id: string;
+  n: number;
+  name: string;
+  stage: string;
+  /** run: its builder works now; ok: built; wait: not started (or waiting for room); you: it stopped; paused. */
+  st: "run" | "ok" | "wait" | "you" | "paused";
+  files: string[];
+  model: string | null;
+  live: Ev | null;
+  /** Its builder's last words (its finish line), once it ended. */
+  line: string | null;
+};
+
+/** ADR 0047: a split job's streams, in order, each with its builder's live line. Pure but for reading their files. */
+export function streamRows(repo: string, j: Pick<Job, "id" | "streams">, jobs: Job[]): StreamRow[] | null {
+  if (!j.streams) return null;
+  return jobs
+    .filter((k) => k.stream?.parent === j.id)
+    .sort((a, b) => (a.stream?.n ?? 0) - (b.stream?.n ?? 0))
+    .map((k) => {
+      const dir = jobDirOf(repo, k.id);
+      const cur = k.running?.stream ? path.join(dir, k.running.stream) : undefined;
+      const last = k.agentRuns.at(-1);
+      return {
+        id: k.id,
+        n: k.stream?.n ?? 0,
+        name: k.stream?.name ?? k.title,
+        stage: k.stage,
+        st: k.running
+          ? "run"
+          : k.stage === "done"
+            ? "ok"
+            : k.stage === "needs-human" || k.stage === "rejected"
+              ? "you"
+              : k.stage === "paused"
+                ? "paused"
+                : "wait",
+        files: k.files ?? [],
+        model: last?.model ?? null,
+        live: (cur && fs.existsSync(cur) ? activityOf(cur, [k.worktree, repo]) : []).at(-1) ?? null,
+        line: k.running ? null : (last?.line ?? k.pausedReason ?? null),
+      };
+    });
+}
 
 /** ADR 0028: a check's track is Intake → QA; a KEEP: no job's ends at QA (until it is promoted). */
 function phasesOf(j: Job, chk: boolean): { k: Phase; nm: string }[] {
@@ -455,6 +504,8 @@ export async function snapshot(repo: string, now = Date.now()): Promise<Snapshot
       continue;
     }
     const j = e.job;
+    // ADR 0047: a work stream is nested under its job's Build, never a card of its own.
+    if (j.stream) continue;
     if (j.archived) {
       if (now - Date.parse(j.archived.at) < 86_400_000) removed.push({ id: j.id, at: j.archived.at });
       continue;
@@ -476,6 +527,8 @@ export async function snapshot(repo: string, now = Date.now()): Promise<Snapshot
     const prev = ms.length === 2 ? ms[0] : undefined;
     const movedAt = last?.t ?? j.startedAt;
     const stage = workStage(j);
+    const streams = streamRows(repo, j, open);
+    const streaming = !!streams?.some((x) => x.st === "run") && orch.running;
     const ask = askOf(dir);
     const lastSous = [...readNotes(dir)].reverse().find((n) => n.who === "sous-chef")?.at ?? null;
     if (lastSous && (!lastNote || lastSous > lastNote)) lastNote = lastSous;
@@ -492,7 +545,7 @@ export async function snapshot(repo: string, now = Date.now()): Promise<Snapshot
       verdict: "criteria" in qaNow ? qaNow.verdict : null,
       criteria: crit.filter((c) => c.st !== "wait").map((c) => ({ id: c.id, result: c.st === "ok" ? "PASS" : c.st === "skip" ? "NOT_RUN" : "FAIL" })),
       review,
-      usd: spent.get(j.id) ?? 0,
+      usd: (spent.get(j.id) ?? 0) + (j.streams?.ids ?? []).reduce((a, k) => a + (spent.get(k) ?? 0), 0),
       secs: Math.max(0, Math.round((end - Date.parse(j.startedAt)) / 1000)),
       startedAt: j.startedAt,
       updatedAt: j.updatedAt,
@@ -516,12 +569,22 @@ export async function snapshot(repo: string, now = Date.now()): Promise<Snapshot
       agent: agentOf(stage),
       q: questionOf(j, dir),
       pausedBy: pausedByYou(j) ? (j.pausedReason === BY_YOU_STOPPED ? "stop" : "pause") : null,
-      live: (cur && fs.existsSync(cur) ? activityOf(cur, [j.worktree, repo]) : []).at(-1) ?? null,
-      who: j.running ? (AGENT_NAMES[j.running.lane] ?? null) : null,
-      runnerOn: !!j.running && orch.running,
+      live:
+        (cur && fs.existsSync(cur) ? activityOf(cur, [j.worktree, repo]) : []).at(-1) ??
+        streams
+          ?.flatMap((x) => (x.live ? [x.live] : []))
+          .sort((a, b) => (a.at ?? "").localeCompare(b.at ?? ""))
+          .at(-1) ??
+        null,
+      // ADR 0047: while its streams build, the job's live line is a builder's.
+      who: j.running ? (AGENT_NAMES[j.running.lane] ?? null) : streaming ? (AGENT_NAMES.build ?? null) : null,
+      runnerOn: (!!j.running || streaming) && orch.running,
       // ADR 0030 §3: only while the run that would finish it lives; after --stop the lane waits for the next run.
       finishing: !!run && finishing(j),
-      waiting: isActive(j.stage) && !(j.running && orch.running) ? waitingOf(j.id, plan, { parallel: cfg?.parallel ?? 1, orchestrator: orch.running }) : null,
+      waiting:
+        isActive(j.stage) && !((j.running || streaming) && orch.running)
+          ? waitingOf(j.id, plan, { parallel: cfg?.parallel ?? 1, orchestrator: orch.running })
+          : null,
       files: await changesOf(j, now),
       doneAt: j.doneAt ?? null,
       lane: ask ? "you" : laneOf(j),
@@ -554,6 +617,7 @@ export async function snapshot(repo: string, now = Date.now()): Promise<Snapshot
       diag: diagOf(dir, j, cfg),
       verified: j.stage === "done" ? (j.verified?.words ?? null) : null,
       promotable: promotable(j),
+      streams,
       sousAsk: ask ? { text: ask.what, at: ask.at } : null,
     });
   }

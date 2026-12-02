@@ -29,7 +29,8 @@ export function checksFile(jobDir: string, round: number): string {
   return path.join(roundDir(jobDir, round), "checks.json");
 }
 
-export const JOB_ID = /^(\d{3,})-[a-z0-9-]{1,48}$/;
+/** A job's id: `<number>-<slug>`, and `.s<n>` for one of its work streams (ADR 0047). */
+export const JOB_ID = /^(\d{3,})-[a-z0-9-]{1,48}(?:\.s[1-9])?$/;
 
 /** Pure: a short slug from a title. */
 export function slugify(title: string): string {
@@ -247,7 +248,8 @@ export function listJobs(repo: string): Job[] {
 /** A job by id, or by its number (`7` or `007`). */
 export function findJob(repo: string, ref: string): Job {
   const jobs = listJobs(repo);
-  const hit = /^\d+$/.test(ref) ? jobs.find((j) => Number(JOB_ID.exec(j.id)?.[1]) === Number(ref)) : jobs.find((j) => j.id === ref);
+  // A number names the job, never one of its work streams (ADR 0047: they share its number).
+  const hit = /^\d+$/.test(ref) ? jobs.find((j) => !j.stream && Number(JOB_ID.exec(j.id)?.[1]) === Number(ref)) : jobs.find((j) => j.id === ref);
   if (!hit) {
     const bad = scanJobs(repo).find((e) => e.corrupt && (e.id === ref || Number(JOB_ID.exec(e.id)?.[1]) === Number(ref)));
     throw new Error(bad ? `job ${bad.id} is corrupt (${bad.corrupt})` : `no job ${ref}`);
@@ -316,6 +318,25 @@ export async function createJob(repo: string, o: NewJob): Promise<Job> {
     writeAtomic(jobFile(dir), `${JSON.stringify(job, null, 2)}\n`);
     return job;
   });
+}
+
+/** ADR 0047: a job's work streams (child jobs), in order. */
+export const streamsOf = (repo: string, id: string): Job[] =>
+  listJobs(repo)
+    .filter((j) => j.stream?.parent === id)
+    .sort((a, b) => (a.stream?.n ?? 0) - (b.stream?.n ?? 0));
+
+/**
+ * ADR 0047: a work stream's job folder, written whole: its job.json and its files (the ticket, intake.md, its part).
+ * A folder that is already there is left as it is (a split that stopped half way is made again), and returned.
+ */
+export function createStream(repo: string, job: Job, files: Record<string, string>): Job {
+  const dir = jobDirOf(repo, job.id);
+  if (fs.existsSync(jobFile(dir))) return readJobAt(dir);
+  fs.mkdirSync(dir, { recursive: true });
+  for (const [name, text] of Object.entries(files)) writeAtomic(path.join(dir, name), text);
+  writeAtomic(jobFile(dir), `${JSON.stringify(job, null, 2)}\n`);
+  return job;
 }
 
 /** Read-modify-write job.json under the job's lock. `fn` gets the job as it is on disk and returns the new one. */

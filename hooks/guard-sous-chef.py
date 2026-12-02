@@ -46,8 +46,34 @@ def staging_names(repos):
     return names
 
 
+# Kitchen's flags that take a value (src/cli.ts and the inbox's): their values are never verbs.
+VALUED = {
+    "repo", "to", "into", "port", "tool", "max-usd", "name", "script", "header", "data", "url", "from-schedule", "as",
+    "key", "note", "finding", "person", "model", "title", "text", "item", "kind", "prio", "why", "risk", "line", "step",
+    "evidence", "sha", "cap", "of", "reason", "question", "source", "link", "by", "label", "emoji", "channel-name",
+    "every",
+}
+
+
+def words(rest):
+    """The verbs and the flags of a kitchen command line: a value flag's value (`--repo /r`) is neither."""
+    verbs, flags, i = [], [], 0
+    while i < len(rest):
+        t = rest[i]
+        if t.startswith("--") and "=" not in t and t[2:] in VALUED:
+            flags.append(t)
+            i += 2
+            continue
+        if t.startswith("-"):
+            flags.append(t.split("=", 1)[0])
+        else:
+            verbs.append(t)
+        i += 1
+    return verbs, flags
+
+
 def is_kitchen(tokens):
-    """The verbs a `kitchen …` command line runs (kitchen, npx devkitchen, node <…/cli.js|ts>), or None."""
+    """The (verbs, flags) a `kitchen …` command line runs (kitchen, npx devkitchen, node <…/cli.js|ts>), or None."""
     while tokens and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", tokens[0]):
         tokens = tokens[1:]
     if tokens and tokens[0] in ("sudo", "command", "env", "exec"):
@@ -57,33 +83,40 @@ def is_kitchen(tokens):
     cmd = os.path.basename(tokens[0])
     rest = tokens[1:]
     if cmd == "npx":
-        rest = [t for t in rest if not t.startswith("-")]
-        if not rest or rest[0] not in ("devkitchen", "kitchen"):
+        i = next((k for k, t in enumerate(rest) if not t.startswith("-")), None)
+        if i is None or rest[i] not in ("devkitchen", "kitchen"):
             return None
-        rest = rest[1:]
+        rest = rest[i + 1:]
     elif cmd in ("node", "tsx"):
-        rest = [t for t in rest if not t.startswith("-")]
-        if not rest or not re.search(r"(^|/)cli\.(js|ts)$", rest[0]):
+        i = next((k for k, t in enumerate(rest) if not t.startswith("-")), None)
+        if i is None or not re.search(r"(^|/)cli\.(js|ts)$", rest[i]):
             return None
-        rest = rest[1:]
+        rest = rest[i + 1:]
     elif cmd != "kitchen":
         return None
-    return [t for t in rest if not t.startswith("-")]
+    return words(rest)
 
 
 def check_bash(command, cwd, protected, branch_of, guard):
     for tokens in guard.segments(command):
-        verbs = is_kitchen(list(tokens)) or []
+        verbs, flags = is_kitchen(list(tokens)) or ([], [])
+        if verbs[:1] == ["run"] and not {"--wake", "--stop", "--print"} & set(flags):
+            return ("Blocked by Kitchen: from Sous-chef's session a run starts only with `kitchen run --wake`, which "
+                    "never starts one the person stopped.")
         if verbs[:1] in (["merge"], ["promote"]):
             return ("Blocked by Kitchen: Sous-chef never merges. `kitchen %s` is the person's: tell them the job is ready "
                     "and let them do it." % verbs[0])
         if verbs[:1] == ["job"] and verbs[1:2] and verbs[1] in ("start", "finish", "next"):
             return ("Blocked by Kitchen: `kitchen job %s` is the orchestrator's. Only `kitchen run` opens and finishes lanes: "
                     "use kitchen job restart, or kitchen run --wake." % verbs[1])
-        toks = [t for t in tokens if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", t)]
+        # Leading VAR=value assignments only: a `-f query=…` argument stays.
+        toks = list(tokens)
+        while toks and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", toks[0]):
+            toks = toks[1:]
         if len(toks) >= 3 and os.path.basename(toks[0]) == "gh" and toks[1] == "pr" and toks[2] == "merge":
             return "Blocked by Kitchen: Sous-chef never merges a pull request (`gh pr merge`): the person does, on GitHub."
-        if len(toks) >= 2 and os.path.basename(toks[0]) == "gh" and toks[1] == "api" and any(re.search(r"/merges?(\b|$)", t) for t in toks[2:]):
+        if len(toks) >= 2 and os.path.basename(toks[0]) == "gh" and toks[1] == "api" and any(
+                re.search(r"/merges?(\b|$)", t) or "mergePullRequest" in t for t in toks[2:]):
             return "Blocked by Kitchen: Sous-chef never merges, through the GitHub API either: the person does."
     if not re.search(r"\bpush\b", command):
         return None

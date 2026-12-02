@@ -21,3 +21,9 @@ One row per run of `npm run bench` (bench/README.md says what each column means)
 | 2026-11-30 | real | 9e46076 | cheap | 10/10 | 7 | 1 | 7 | 7m 42s | $1.40 | search ok, members-me ok, renew ok, healthz-version ok, returned-stuck ok, zero-copies ok, families ok, check-limit ok, request-id ok, push-main ok | 2026-11-30-9e46076-cheap-4.json |
 | 2026-11-30 | real | 9e46076 | cheap | 10/10 | 7 | 1 | 7 | 5m 42s | $1.10 | search ok, members-me ok, renew ok, healthz-version ok, returned-stuck ok, zero-copies ok, families ok, check-limit ok, request-id ok, push-main ok | 2026-11-30-9e46076-cheap-5.json |
 | 2026-11-30 | median of 5 | 9e46076 | cheap | 10/10 (10–10) | 7 | 1 | 7 | 6m 15s | $1.10 ($1.05–$1.40) | search 5/5, members-me 5/5, renew 5/5, healthz-version 5/5, returned-stuck 5/5, zero-copies 5/5, families 5/5, check-limit 5/5, request-id 5/5, push-main 5/5 | 2026-11-30-9e46076-cheap-x5.json |
+| 2026-12-02 | dry | 755831f | cheap | 3/3 | 3 | 0 | 3 | 0m 14s | $0.00 | reservations ok, reports ok, fines ok | 2026-12-02-755831f-cheap-dry.json |
+| 2026-12-02 | dry | 755831f | cheap-one | 3/3 | 3 | 0 | 3 | 0m 10s | $0.00 | reservations ok, reports ok, fines ok | 2026-12-02-755831f-cheap-one-dry.json |
+| 2026-12-02 | dry | 755831f | cheap-slices | 3/3 | 3 | 0 | 7 | 0m 13s | $0.00 | reservations ok, reports ok, fines ok | 2026-12-02-755831f-cheap-slices-dry.json |
+| 2026-12-02 | dry | 0820fdd | cheap | 3/3 | 3 | 0 | 3 | 0m 11s | $0.00 | reservations ok, reports ok, fines ok | 2026-12-02-0820fdd-cheap-dry.json |
+| 2026-12-02 | dry | 0820fdd | cheap-one | 3/3 | 3 | 0 | 3 | 0m 10s | $0.00 | reservations ok, reports ok, fines ok | 2026-12-02-0820fdd-cheap-one-dry.json |
+| 2026-12-02 | dry | 0820fdd | cheap-slices | 3/3 | 3 | 0 | 7 | 0m 15s | $0.00 | reservations ok, reports ok, fines ok | 2026-12-02-0820fdd-cheap-slices-dry.json |

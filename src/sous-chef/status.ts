@@ -38,8 +38,20 @@ export function readSaid(): Said[] {
 
 /** Sous-chef's spend: today (this machine's date) and in all, summed over its sessions. */
 export type Spend = { day: string; today: number; total: number };
-/** `lastTurn`: its session's last turn; `waiting`: since when something handed to it waits for a turn. */
-export type Beat = Owner & { at: string; model: string; repos: number; spend: Spend; session?: string; lastTurn?: string; waiting?: string };
+/**
+ * `lastTurn`: its session's last turn; `waiting`: since when something handed to it waits for a turn; `lastOutput`: the
+ * session's last line of output (a long turn still streams).
+ */
+export type Beat = Owner & {
+  at: string;
+  model: string;
+  repos: number;
+  spend: Spend;
+  session?: string;
+  lastTurn?: string;
+  waiting?: string;
+  lastOutput?: string;
+};
 /** Woken this long without a turn, Sous-chef is not responding (its process may live and beat all the same). */
 export const NO_TURN_MS = 10 * 60_000;
 
@@ -76,12 +88,13 @@ export function sousChefStatus(now = Date.now(), alive: (o: Owner) => boolean = 
   const when = ago < 90 ? `${ago}s` : ago < 5400 ? `${Math.round(ago / 60)} min` : `${Math.round(ago / 3600)} h`;
   const spend = { ...b.spend, today: b.spend.day === dayOf(new Date(now)) ? b.spend.today : 0 };
   const money = `$${spend.today.toFixed(2)} today, $${spend.total.toFixed(2)} in all`;
-  const stuck = b.waiting ? now - Date.parse(b.waiting) : 0;
+  // Not responding: woken, and no output at all since (a long turn that still streams is working).
+  const stuck = b.waiting ? now - Math.max(Date.parse(b.waiting), b.lastOutput ? Date.parse(b.lastOutput) : 0) : 0;
   if (alive(b) && now - Date.parse(b.at) < BEAT_STALE_MS && stuck >= NO_TURN_MS)
     return {
       running: true,
       responding: false,
-      text: `Sous-chef is not responding: woken ${Math.round(stuck / 60_000)} min ago, no turn since (pid ${b.pid}; stop it in its terminal and start it again) · ${money}`,
+      text: `Sous-chef is not responding: no output for ${Math.round(stuck / 60_000)} min since it was woken (pid ${b.pid}; stop it in its terminal and start it again) · ${money}`,
       model: b.model,
       spend,
       at: b.at,

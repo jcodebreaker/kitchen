@@ -38,10 +38,10 @@ import {
   type Stage,
 } from "./machine.ts";
 import { addMessage, checkText, deliveryOf, type Message, type MessageKind, readMessages, SOUS_CHEF } from "./messages.ts";
-import { addNote, type Note } from "./notes.ts";
+import { addNote, type Note, readNotes } from "./notes.ts";
 import { numOf } from "./refine.ts";
 import { realGh, refuseTarget } from "./staging.ts";
-import { createJob, findJob, intakeCheckoutOf, jobDirOf, shortTitle, updateJob, worktreeOf, writeAtomic } from "./store.ts";
+import { createJob, findJob, intakeCheckoutOf, jobDirOf, shortTitle, streamsOf, updateJob, worktreeOf, writeAtomic } from "./store.ts";
 
 export type Out = (line: string) => void;
 
@@ -86,8 +86,12 @@ export async function moveJob(
   });
   // ADR 0029 §5: every way out of a lane stops the job's app (done, rejected, needs-human, paused or stopped).
   if (LEFT_LANES.includes(to)) await (await import("../qa/app.ts")).appDown(repo, id).catch(() => {});
+  // ADR 0047: a job a stopped work stream sent to a person is back in Build: that stream builds again.
+  if ((from as Stage) === "needs-human" && to === "build" && j.streams?.phase === "build")
+    for (const k of streamsOf(repo, id).filter((x) => x.stage === "needs-human")) await moveJob(repo, k.id, "build", { who: o.who });
   // ADR 0046 §6: the person hears of a job that waits on them from Kitchen itself, Sous-chef running or not.
-  if (to === "needs-human" || to === "needs-info") (await import("../sous-chef/notify.ts")).tellPerson(repo, j);
+  // A work stream (ADR 0047) is its parent's: the parent is what waits on the person.
+  if ((to === "needs-human" || to === "needs-info") && !j.stream) (await import("../sous-chef/notify.ts")).tellPerson(repo, j);
   return j;
 }
 const LEFT_LANES: readonly Stage[] = ["done", "rejected", "needs-human", "paused"];
@@ -185,19 +189,44 @@ function stateWords(j: Job): string {
   return j.stage;
 }
 
+/**
+ * ADR 0047: a job's work streams follow it when the person pauses, stops, resumes, removes or rejects it: the same verb
+ * on each stream `which` picks, its lines kept quiet. How many it reached, for the job's line.
+ */
+async function forStreams(
+  repo: string,
+  id: string,
+  which: (k: Job) => boolean,
+  verb: (repo: string, ref: string, out: Out) => Promise<number>,
+): Promise<string> {
+  let n = 0;
+  for (const k of streamsOf(repo, id).filter(which)) if ((await verb(repo, k.id, () => {}).catch(() => 1)) === 0) n++;
+  return n ? ` (and ${n === 1 ? "its work stream" : `its ${n} work streams`})` : "";
+}
+
+/**
+ * ADR 0047: a work stream is rejected or removed only with its job: alone, its job would wait for it forever (or go to
+ * you again each time you answer). The person acts on the job.
+ */
+function actOnJob(job: Job, verb: "reject" | "remove", out: Out): number {
+  out(`${job.id}  is a work stream of ${job.stream?.parent}: act on its job: kitchen ${verb} ${numOf(job.stream?.parent ?? "")}`);
+  return 1;
+}
+
 export async function pause(repo: string, ref: string, out: Out): Promise<number> {
   const job = findJob(repo, ref);
   if (!isActive(job.stage)) {
     out(job.stage === "paused" ? `${job.id}  is already ${stateWords(job)}; kitchen resume wakes it` : `${job.id}  is ${job.stage}: nothing running to pause`);
     return 1;
   }
+  const also = await forStreams(repo, job.id, (k) => isActive(k.stage), pause);
   if (job.running) {
     await writeControl(jobDirOf(repo, job.id), { pause: new Date().toISOString() });
-    out(`${job.id}  pausing after the current step (${job.stage})`);
+    out(`${job.id}  pausing after the current step (${job.stage})${also}`);
     return 0;
   }
   await moveJob(repo, job.id, "paused", { reason: BY_YOU, who: actor() });
-  out(`${job.id}  paused`);
+  out(`${job.id}  paused${also}`);
   return 0;
 }
 
@@ -220,7 +249,8 @@ export async function stop(repo: string, ref: string, out: Out): Promise<number>
   const was = job.running?.lane;
   await moveJob(repo, job.id, "paused", { reason: BY_YOU_STOPPED, who: actor() });
   await endLane(job, out);
-  out(`${job.id}  stopped${was ? ` (the ${was} agent's result will be dropped)` : ""}`);
+  const also = await forStreams(repo, job.id, (k) => isActive(k.stage), stop);
+  out(`${job.id}  stopped${was ? ` (the ${was} agent's result will be dropped)` : ""}${also}`);
   return 0;
 }
 
@@ -232,10 +262,12 @@ export async function resume(repo: string, ref: string, out: Out): Promise<numbe
     out(`${job.id}  resumed → qa`);
     return 0;
   }
+  // ADR 0047: its work streams the person paused or stopped with it wake with it.
+  const streamsToo = () => forStreams(repo, job.id, (k) => pausedByYou(k) || !!readControl(jobDirOf(repo, k.id)).pause, resume);
   if (job.stage !== "paused") {
     if (readControl(jobDirOf(repo, job.id)).pause) {
       await clearControl(repo, job.id);
-      out(`${job.id}  pause cancelled`);
+      out(`${job.id}  pause cancelled${await streamsToo()}`);
       return 0;
     }
     out(
@@ -245,7 +277,7 @@ export async function resume(repo: string, ref: string, out: Out): Promise<numbe
   }
   const to = job.pausedFrom ?? "intake";
   await moveJob(repo, job.id, to, { who: actor() });
-  out(`${job.id}  resumed → ${to}`);
+  out(`${job.id}  resumed → ${to}${await streamsToo()}`);
   return 0;
 }
 
@@ -337,6 +369,11 @@ export async function feedback(repo: string, ref: string, text: string, out: Out
   }
   if (job.stage === "needs-human") {
     const to = (o.to ?? job.escalatedFrom ?? "build") as Stage;
+    // ADR 0047: its work streams aren't joined yet: anywhere past Build would skip the join.
+    if (job.streams?.phase === "build" && to !== "build") {
+      out(`${job.id}  its work streams aren't joined yet: it goes back to build (leave --to out)`);
+      return 1;
+    }
     if (!STAGE_LIST.includes(to) || !["intake", "build", "qa", "review", "regress"].includes(to)) {
       out(`${job.id}  --to takes intake, build, qa, review or regress`);
       return 1;
@@ -424,8 +461,9 @@ export async function approve(repo: string, ref: string, out: Out): Promise<numb
  * worktree and trial merge go (the branch and the job folder stay). A merged job is only hidden: staging is never
  * touched.
  */
-export async function remove(repo: string, ref: string, out: Out): Promise<number> {
+export async function remove(repo: string, ref: string, out: Out, o: { withJob?: boolean } = {}): Promise<number> {
   const job = findJob(repo, ref);
+  if (job.stream && !o.withJob) return actOnJob(job, "remove", out);
   if (job.archived) {
     out(`${job.id}  is removed already (kitchen restore ${numOf(job.id)} shows it again)`);
     return 1;
@@ -444,8 +482,9 @@ export async function remove(repo: string, ref: string, out: Out): Promise<numbe
     j.running = null;
     j.archived = { at: now, by: "person" };
   };
-  const merged = job.stage === "done";
-  if (merged || job.stage === "rejected")
+  // ADR 0047: a work stream is done without being merged: its worktree goes like any unmerged job's.
+  const merged = job.stage === "done" && !job.stream;
+  if (job.stage === "done" || job.stage === "rejected")
     await updateJob(repo, job.id, (j) => {
       archive(j);
       return j;
@@ -466,8 +505,14 @@ export async function remove(repo: string, ref: string, out: Out): Promise<numbe
     if (job.drive) await git(repo, ["update-ref", "-d", `refs/kitchen/drive/${job.id}`], { allowFail: true });
   }
   const closed = merged ? "" : await closePr(repo, job.id, "removed");
+  const also = await forStreams(
+    repo,
+    job.id,
+    (k) => !k.archived,
+    (r, id, q) => remove(r, id, q, { withJob: true }),
+  );
   out(
-    `${job.id}  removed${lane ? ` (the ${lane} agent was stopped)` : ""}${merged ? ` from view (it stays merged into ${job.merged?.into ?? "staging"})` : job.stage === "rejected" ? "" : ", rejected"}${gone}${closed}; kitchen restore ${numOf(job.id)} shows it again`,
+    `${job.id}  removed${lane ? ` (the ${lane} agent was stopped)` : ""}${merged ? ` from view (it stays merged into ${job.merged?.into ?? "staging"})` : job.stage === "rejected" || job.stage === "done" ? "" : ", rejected"}${gone}${closed}${also}; kitchen restore ${numOf(job.id)} shows it again`,
   );
   return 0;
 }
@@ -485,17 +530,25 @@ export async function restore(repo: string, ref: string, out: Out): Promise<numb
   });
   appendLedger(repo, { job: job.id, stage: job.stage, round: job.round, event: "restore", key: `${job.id}/restore/${new Date().toISOString()}` });
   const pr = job.pr?.closedBy === "kitchen" ? `; its PR #${job.pr.number} stays closed (reopen it on GitHub to take it up again)` : "";
-  out(`${job.id}  back in view (${job.stage})${pr}`);
+  const also = await forStreams(repo, job.id, (k) => !!k.archived, restore);
+  out(`${job.id}  back in view (${job.stage})${pr}${also}`);
   return 0;
 }
 
-export async function reject(repo: string, ref: string, out: Out): Promise<number> {
+export async function reject(repo: string, ref: string, out: Out, o: { withJob?: boolean } = {}): Promise<number> {
   const job = findJob(repo, ref);
+  if (job.stream && !o.withJob) return actOnJob(job, "reject", out);
   if (job.stage === "rejected" || job.stage === "done") {
     out(`${job.id}  is ${job.stage}: nothing to reject`);
     return 1;
   }
   await moveJob(repo, job.id, "rejected", { reason: "rejected by you", who: actor() });
+  await forStreams(
+    repo,
+    job.id,
+    (k) => k.stage !== "done" && k.stage !== "rejected",
+    (r, id, q) => reject(r, id, q, { withJob: true }),
+  );
   // A check's checkout (its QA reads it) goes with it.
   if (isCheck(job)) await (await import("./jobs.ts")).dropCheckCheckout(repo, job.id).catch(() => {});
   out(`${job.id}  rejected${await closePr(repo, job.id, "rejected")}`);
@@ -530,9 +583,15 @@ export const bySousChef = () => process.env.KITCHEN_SOUS_CHEF === "1";
 /** Who a verb's move is recorded as: the person, or Sous-chef when its session runs it (approve, feedback, …). */
 const actor = (): "person" | "sous-chef" => (bySousChef() ? "sous-chef" : "person");
 
-/** ADR 0046: a note of Sous-chef's on the job (each of its actions leaves one). */
+/** ADR 0047: the job a note or a person's call is about: a work stream's is its parent's. */
+const jobOf = (repo: string, ref: string): Job => {
+  const j = findJob(repo, ref);
+  return j.stream ? findJob(repo, j.stream.parent) : j;
+};
+
+/** ADR 0046: a note of Sous-chef's on the job (each of its actions leaves one; a work stream's lands on its job). */
 async function sousNote(repo: string, id: string, what: string, ask = false): Promise<Note> {
-  return addNote(jobDirOf(repo, id), { who: "sous-chef", what, ask });
+  return addNote(jobDirOf(repo, jobOf(repo, id).id), { who: "sous-chef", what, ask });
 }
 
 /**
@@ -540,7 +599,7 @@ async function sousNote(repo: string, id: string, what: string, ask = false): Pr
  * `--ask`: Sous-chef's question for the person: the job shows in Needs you with it, and the person is notified.
  */
 export async function note(repo: string, ref: string, text: string, out: Out, o: { ask?: boolean } = {}): Promise<number> {
-  const job = findJob(repo, ref);
+  const job = jobOf(repo, ref);
   const who = bySousChef() ? "sous-chef" : "you";
   if (o.ask && who !== "sous-chef") {
     out(`${job.id}  not noted: --ask is Sous-chef's question for you (its session asks with it)`);
@@ -587,13 +646,20 @@ export async function restart(repo: string, ref: string, out: Out, o: { note?: s
     );
     return 1;
   }
-  // ADR 0046: at most RESTART_LIMIT restarts of a lane in a round; then the person decides.
-  const before = readLedger(repo).filter(
-    (l) => l.job === job.id && l.event === "restart" && l.round === job.round && (l.detail as { lane?: string } | undefined)?.lane === h.lane,
+  // ADR 0046: Sous-chef restarts a lane at most RESTART_LIMIT times in a round, counted since the person last answered
+  // the job (it left needs-human); then the person decides. The person's own restarts are never capped.
+  const ledger = readLedger(repo).filter((l) => l.job === job.id);
+  const answered = ledger.filter((l) => l.event === "move" && l.stage === "needs-human").at(-1)?.t ?? "";
+  const before = ledger.filter(
+    (l) => l.event === "restart" && l.round === job.round && l.t > answered && (l.detail as { lane?: string } | undefined)?.lane === h.lane,
   ).length;
-  if (before >= RESTART_LIMIT) {
+  if (bySousChef() && before >= RESTART_LIMIT) {
     const reason = `the ${h.lane} agent got stuck again after ${before} restarts in round ${job.round}: look at what it does (its activity), then answer`;
-    await moveJob(repo, job.id, "needs-human", { who: bySousChef() ? "sous-chef" : "person", reason });
+    await moveJob(repo, job.id, "needs-human", { who: actor(), reason });
+    // ADR 0047: a stuck work stream stops its job: the job waits for the person (its other streams keep building).
+    const parent = job.stream ? findJob(repo, job.stream.parent) : null;
+    if (parent?.stage === "build" && !parent.running)
+      await moveJob(repo, parent.id, "needs-human", { who: actor(), reason: `work stream s${job.stream?.n} "${job.stream?.name}": ${reason}` });
     await (await import("../qa/app.ts")).appDown(repo, job.id).catch(() => {});
     await endLane(job, out);
     if (bySousChef())
@@ -645,23 +711,39 @@ export async function restart(repo: string, ref: string, out: Out, o: { note?: s
  */
 async function heard(repo: string, id: string, words: string): Promise<boolean> {
   if (!bySousChef()) return true;
-  const norm = (t: string) =>
-    t
-      .toLowerCase()
-      .replace(/[“”"'‘’`]/g, "")
-      .replace(/\s+/g, " ")
-      .trim();
-  const w = norm(words);
   const { readSaid } = await import("../sous-chef/status.ts");
-  const texts = [
-    ...readSaid().map((x) => x.text),
-    ...readMessages(jobDirOf(repo, id))
-      .filter((m) => m.who !== "sous-chef")
-      .map((m) => m.text),
-  ];
-  return !!w && texts.some((t) => norm(t).includes(w));
+  const dir = jobDirOf(repo, id);
+  const since = [...readNotes(dir)].reverse().find((n) => n.ask && n.who === "sous-chef")?.at ?? "";
+  const said = readSaid().filter((x) => x.at >= since);
+  const wrote = readMessages(dir).filter((m) => m.who !== "sous-chef" && m.at >= since);
+  return heardIn(words, said, wrote);
 }
 
+/** Pure: a text as words, lower case, without punctuation, quotes, dashes or ellipses. */
+export const wordsOf = (t: string): string[] =>
+  t
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]+/gu, " ")
+    .split(/\s+/)
+    .filter(Boolean);
+/** Answers too short to stand for a person's call on their own, unless they were the answer to the question. */
+const BARE = /^(y|yes|yeah|yep|ok|okay|sure|no|n|\d+)$/;
+
+/**
+ * Pure, ADR 0046: `words` are the person's: their word sequence appears in what they typed in Sous-chef's terminal
+ * since the question (`said`, consecutive lines read as one text) or in one of their messages on the job since then.
+ * A bare "yes" or a digit counts only when it was their whole first answer after the question.
+ */
+export function heardIn(words: string, said: { at: string; text: string }[], wrote: { at: string; text: string }[]): boolean {
+  const w = wordsOf(words);
+  if (!w.length) return false;
+  const has = (hay: string[]) => hay.some((_, i) => w.every((x, k) => hay[i + k] === x));
+  if (w.length === 1 && BARE.test(w[0])) {
+    const first = [...said, ...wrote].sort((a, b) => a.at.localeCompare(b.at))[0];
+    return !!first && wordsOf(first.text).join(" ") === w[0];
+  }
+  return has(said.flatMap((x) => wordsOf(x.text))) || wrote.some((m) => has(wordsOf(m.text)));
+}
 /** The review findings a job's reviews blocked on so far, by their RV id (ADR 0044), the one in the last review too. */
 async function blockedFindings(repo: string, job: Job): Promise<string[]> {
   const { reviewChecks } = await import("./lanes.ts");
@@ -675,7 +757,7 @@ async function blockedFindings(repo: string, job: Job): Promise<string[]> {
  * blocked, with every finding of that review now overruled, goes on as if the review had passed.
  */
 export async function overrule(repo: string, ref: string, finding: string | undefined, person: string | undefined, out: Out): Promise<number> {
-  const job = findJob(repo, ref);
+  const job = jobOf(repo, ref);
   const words = person?.trim() ?? "";
   if (!words) {
     out(`${job.id}  not overruled: overruling review is the person's call. Ask them, then pass their own words: --person "<what they said>"`);
@@ -731,7 +813,7 @@ export async function overrule(repo: string, ref: string, finding: string | unde
  * person: a lane working on it is stopped, and the job waits in Needs you with their words. Refused without them.
  */
 export async function handBack(repo: string, ref: string, person: string | undefined, out: Out): Promise<number> {
-  const job = findJob(repo, ref);
+  const job = jobOf(repo, ref);
   const words = person?.trim() ?? "";
   if (!words) {
     out(`${job.id}  not handed back: giving up on a job is the person's call. Ask them, then pass their own words: --person "<what they said>"`);

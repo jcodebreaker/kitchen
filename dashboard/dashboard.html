@@ -349,6 +349,11 @@ a.btn{text-decoration:none}a.btn:not(.pri):not(.act){color:var(--fg)}
 .sgsum.bad{color:var(--fail)}
 .sgsk{margin:-5px 0 6px 26px;display:flex;flex-wrap:wrap;gap:4px}
 .sgsk span{font-size:10.5px;line-height:16px;padding:0 6px;border-radius:999px;border:1px solid var(--line2);color:var(--faint)}
+/* ADR 0047: a split job's work streams, nested under its Build step: one step-path row per builder (it opens its
+   conversation), with the files it owns. */
+.streams{margin:0 0 8px 7.5px;padding:2px 0 2px 18px;border-left:1px solid var(--line2);display:flex;flex-direction:column;gap:2px}
+.streams .strm{margin-left:0;width:100%}
+.strm .fl{display:block;font:11px var(--mono);color:var(--faint);margin-top:3px;overflow-wrap:anywhere}
 .evs{margin:0 0 6px 7.5px;padding:2px 0 2px 18px;border-left:1px solid var(--line2);display:flex;flex-direction:column;gap:7px}
 .ev{font-size:13px;min-width:0}
 .ev.in{animation:evin .28s var(--ease)}
@@ -1304,7 +1309,7 @@ async function send(id){
   /* ADR 0045: from an agent's conversation, a steer goes to that agent (`to`: its session). */
   const cr=verb==="steer"&&open===id?runIn(j):null,to=cr?cr.key:undefined;
   if(d&&open===id){const evs=cr?cr.evs:(d.tl.at(-1)||{}).evs;if(evs){evs.push({c:"you",t:text,at:new Date().toISOString(),kind:verb,status:"Sending…",...(to?{to}:{})});if(tab==="activity")renderPanel()}}
-  const r=await post(verb,sc?{id:j.id,text,to:"sous-chef"}:verb==="follow-up"?{id:j.id,text,reopen:true}:verb==="answer"&&j.diag&&j.diag.kind==="merge"?{id:j.id,text,to:"build"}:{id:j.id,text,...(to?{to}:{})});
+  const r=await post(verb,sc?{id:j.id,text,to:"sous-chef"}:verb==="follow-up"?{id:j.id,text,reopen:true}:verb==="answer"&&j.diag&&j.diag.kind==="merge"?{id:j.id,text,to:"build"}:{id:cr&&cr.job?cr.job:j.id,text,...(to?{to}:{})});
   if(r.ok&&verb==="follow-up")asking.delete(id);
   if(!r.ok){drafts[id]=text;$$(`textarea[data-draft="${id}"]`).forEach(o=>o.value=text);grow();nope(id);toast(said(r.lines)||"Not sent")}
   else{if(open!==id){expanded=null;toast(verb==="steer"?`Sent to ${agent(j)} on ${j.num}`:sc?`Sent to Sous-chef`:verb==="answer"?`Answer sent to ${j.num}`:`${j.num} reopened for another round`,"View",()=>openJob(id))}}
@@ -1333,7 +1338,7 @@ function reject(id){const j=J(id);let undone=false;
 /* ADR 0045: the step path. A step an agent worked in is a row per agent session (who, model, state, live line);
    clicking one opens its own conversation (conv: its key). A step no agent worked in (you, paused, ready) stays a step. */
 let conv=null;
-const runsOf=d=>d?d.tl.flatMap(s=>s.runs||[]):[];
+const runsOf=d=>d?d.tl.flatMap(s=>[...(s.runs||[]),...(s.streams||[]).flatMap(x=>x.runs||[])]):[];
 const runIn=j=>conv?runsOf(details[j.id]).find(r=>r.key===conv)||null:null;
 const evLn=e=>e.c==="tool"?(e.vb||e.t)+" "+(e.tg||""):e.t;
 /* A working session's live line, or what it ended on (`sum`). */
@@ -1354,6 +1359,7 @@ function pathHTML(j,s,i,n){
   const last=i===n-1,t0=s.runs[0].start,pre=s.evs.filter(e=>e.at&&e.at<t0);
   /* Kitchen's lines from before the first agent started ("Filed by you") above the rows; the rest below them. */
   return (pre.length?`<div class="evs">${pre.map(e=>evHTML(e)).join("")}</div>`:"")
+    +(s.streams&&s.streams.length?streamsHTML(j,s):"")
     +s.runs.map((r,k)=>runHTML(j,s,r,k===s.runs.length-1)).join("")
     +(s.sk&&s.sk.length?`<div class="sgsk" title="Skills quoted into this step's prompt">${s.sk.map(n=>`<span class="mono" title="${esc(n)}">${esc(n.split(":").pop())}</span>`).join("")}</div>`:"")
     +(last&&j.checking?`<div class="sgsum ckr" id="segck">${ckPanel(j)}</div>`:"")
@@ -1396,9 +1402,18 @@ function segHTML(j,s,i,n){
   return `<button class="sg ${can?"exp":""}" ${can?`onclick="togSeg(${i})"`:"tabindex=-1"}>${S[state]||S.wait}<b>${esc(s.nm)}</b><span class="who">${esc(who)}</span><span class="du mono num" ${liveT?`id="segt" data-start="${esc(s.start)}"`:""}>${liveT?clock(elapsed(s.start)):dur}</span></button>
     ${s.sk&&s.sk.length?`<div class="sgsk" title="Skills quoted into this step's prompt">${s.sk.map(n=>`<span class="mono" title="${esc(n)}">${esc(n.split(":").pop())}</span>`).join("")}</div>`:""}
     ${s.sum?`<div class="sgsum ${s.st==="bad"?"bad":""}">${esc(s.sum)}</div>`:""}
+    ${s.streams&&s.streams.length?streamsHTML(j,s):""}
     ${last&&j.checking?`<div class="sgsum ckr" id="segck">${ckPanel(j)}</div>`:last&&s.st==="run"&&!j.runnerOn&&!s.sum?`<div class="sgsum">${esc(waitTxt(j))}</div>`:""}
     ${isOpen&&(s.evs.length||(last&&s.st==="run"&&j.runnerOn))?`<div class="evs" ${last?'id="evs"':""}>${s.evs.map(e=>evHTML(e)).join("")}</div>`:""}`;
 }
+/* ADR 0047: a split job's work streams under its Build step: each builder's latest session as a step-path row (it
+   opens that builder's conversation), with the files it owns; one not started yet waits for a lane. */
+function streamsHTML(j,s){
+  const fl=x=>x.files.length?`<span class="fl">${esc(x.files.join(" · "))}</span>`:"";
+  const row=x=>{const r=(x.runs||[]).at(-1);
+    if(!r)return `<div class="strm">${S[x.st==="you"?"you":x.st==="paused"?"paused":"wait"]}<span><span class="nm">Builder ${x.n} · ${esc(x.name)}</span><span class="ln">${esc(x.line||"Waiting for a free lane")}</span>${fl(x)}</span><span class="du"></span><span></span></div>`;
+    return runHTML(j,{...s,round:1},r,false).replace('</span></span><span class="du',`</span>${fl(x)}</span><span class="du`)};
+  return `<div class="streams" aria-label="Work streams">${s.streams.map(row).join("")}</div>`}
 const ckPanel=j=>ckHTML(j,true)+`<span class="lg">log: <span class="mono">${esc(j.checking.log)}</span> in the job folder</span>`;
 function tabBody(j){
   const d=details[j.id];
@@ -1423,7 +1438,7 @@ function paintHead(){const j=J(open);if(!j)return;const ck=$("#segck");if(ck&&j.
 function panelUpdate(old,d){
   if(!old||tab!=="activity"){renderPanel();return}
   if(conv){convUpdate(old,d);return}
-  const shape=x=>x.tl.map(s=>[s.stage,s.st,s.sum,s.end,s.evs.filter(e=>e.c==="you").map(e=>e.status).join(),(s.runs||[]).map(r=>[r.key,r.st,r.live,r.sum,r.you.map(m=>m.status).join()].join("^")).join()].join("~")).join("|");
+  const shape=x=>x.tl.map(s=>[s.stage,s.st,s.sum,s.end,s.evs.filter(e=>e.c==="you").map(e=>e.status).join(),(s.runs||[]).map(r=>[r.key,r.st,r.live,r.sum,r.you.map(m=>m.status).join()].join("^")).join(),(s.streams||[]).map(x=>[x.id,x.st,(x.runs||[]).map(r=>[r.key,r.st,r.sum,r.you.map(m=>m.status).join()].join("^")).join()].join("^")).join()].join("~")).join("|");
   if(shape(old)!==shape(d)){renderPanel();return}
   // ADR 0045: a working agent's row says what it does now.
   const oj=J(open);
@@ -1443,7 +1458,7 @@ function renderPanel(scrollEnd){
   const p=$("#panel"); const j=open&&J(open); if(!j){if(open&&!J(open))open=null;p.classList.remove("on");return}
   const g=wgroup(j),sc0=$("#pscroll"),keep=sc0&&!scrollEnd?sc0.scrollTop:null,atEnd=sc0?sc0.scrollHeight-sc0.scrollTop-sc0.clientHeight<90:true;
   // ADR 0045: one agent's conversation in place of the job, until Back (another job, or a session gone, ends it).
-  if(conv&&!conv.startsWith(j.id+"/"))conv=null;
+  if(conv&&!conv.startsWith(j.id+"/")&&!conv.startsWith(j.id+".s"))conv=null;
   const cr=runIn(j);
   if(cr){keepFocus(()=>{$("#pin").innerHTML=convHTML(j,cr)});p.classList.add("on");grow();const sc=$("#pscroll");sc.scrollTop=keep===null||atEnd?sc.scrollHeight:keep;return}
   if(conv&&details[j.id])conv=null;
@@ -1868,7 +1883,7 @@ let MODELS=null,mAt=0;
 /* ADR 0046: Sous-chef in the footer: watching or not, its last note on this repo's jobs, and what it spent (no limit). */
 function sousLine(){const c=snap&&snap.sousChef;if(!c)return "";
   const spent=`$${c.today.toFixed(2)} today`;
-  if(c.running&&!c.responding)return `<span class="sc off" title="${esc(c.text)}"><span class="pulse"></span>Sous-chef is not responding: woken a while ago, no turn since · ${spent}</span><br>`;
+  if(c.running&&!c.responding)return `<span class="sc off" title="${esc(c.text)}"><span class="pulse"></span>Sous-chef is not responding: no output since it was woken · ${spent}</span><br>`;
   return c.running?`<span class="sc" title="${esc(c.text)}"><span class="pulse"></span>Sous-chef is watching${c.lastNote?` · last note ${short(since(c.lastNote))} ago`:""} · ${spent}</span><br>`
     :`<span class="sc off" title="${esc(c.text)}"><span class="pulse"></span>Sous-chef is not running: <span class="mono">kitchen sous-chef</span> starts it${c.total?` · ${spent}`:""}</span><br>`}
 function modelLine(){if(!snap||!snap.models||!snap.models.length)return "";

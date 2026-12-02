@@ -26,7 +26,8 @@ export const QUIET_MS = 10 * 60_000;
 
 export const EVENT_KINDS = ["quiet", "crashed", "run-stopped", "round", "needs-human", "needs-info", "merged", "answer"] as const;
 export type EventKind = (typeof EVENT_KINDS)[number];
-export type KitchenEvent = { at: string; repo: string; job?: string; kind: EventKind; lane?: Lane; key?: string; text: string; msg?: string };
+/** `job`: the job whose lane it is (a work stream's own id, `<id>.s<n>`, for restart); `parent`: a stream's job. */
+export type KitchenEvent = { at: string; repo: string; job?: string; parent?: string; kind: EventKind; lane?: Lane; key?: string; text: string; msg?: string };
 
 /**
  * A lane's health. working: its process lives and wrote lately; quiet: it lives and wrote nothing for QUIET_MS;
@@ -96,6 +97,8 @@ export function laneHealth(repo: string, j: Job, now = Date.now(), alive = owner
 }
 
 export type JobLook = Pick<Job, "id" | "title" | "stage" | "round" | "roundLimit" | "moves"> & {
+  /** ADR 0047: a work stream: its job (id and title), its number and name. Only its lane is news; its job says the rest. */
+  stream?: { parent: string; title: string; n: number; name: string };
   merged: boolean;
   reason?: string;
   lane: LaneHealth | null;
@@ -143,9 +146,11 @@ export function look(repo: string, now = Date.now()): RepoLook {
       const dir = jobDirOf(repo, j.id);
       const ms = readMessages(dir);
       const ask = askOf(dir);
+      const parent = j.stream ? jobs.find((x) => x.id === j.stream?.parent) : undefined;
       return {
         id: j.id,
         title: j.title,
+        ...(j.stream ? { stream: { parent: j.stream.parent, title: parent?.title ?? j.title, n: j.stream.n, name: j.stream.name } } : {}),
         stage: j.stage,
         round: j.round,
         roundLimit: j.roundLimit,
@@ -194,13 +199,24 @@ export function detect(prev: Seen, looks: RepoLook[], now = new Date(), first = 
   for (const r of looks) {
     const firstHere = first || !Object.hasOwn(prev.stopped, r.repo);
     const name = path.basename(r.repo);
+    // A work stream's event names its job first (ADR 0047): "004 "Title" · work stream s2 "api"".
+    const who = (j: JobLook) =>
+      j.stream ? `${numOf(j.stream.parent)} "${j.stream.title}" · work stream s${j.stream.n} "${j.stream.name}"` : `${numOf(j.id)} "${j.title}"`;
     const say = (kind: EventKind, j: JobLook | null, text: string, o: Partial<KitchenEvent> = {}) =>
-      events.push({ at, repo: r.repo, ...(j ? { job: j.id } : {}), kind, text: `${name}${j ? ` · ${numOf(j.id)} "${j.title}"` : ""}: ${text}`, ...o });
+      events.push({
+        at,
+        repo: r.repo,
+        ...(j ? { job: j.id, ...(j.stream ? { parent: j.stream.parent } : {}) } : {}),
+        kind,
+        text: `${name}${j ? ` · ${who(j)}` : ""}: ${text}`,
+        ...o,
+      });
     for (const j of r.jobs) {
       const k = `${r.repo}|${j.id}`;
       const was = prev.jobs[k] ?? (firstHere ? undefined : { stage: "intake", round: 1, merged: false, answers: [] });
       const s: Seen["jobs"][string] = { stage: j.stage, round: j.round, merged: j.merged, answers: j.answers };
-      if (was) {
+      // A stream's moves are its job's to say (it goes to the person, it joins); only its lane is news here.
+      if (was && !j.stream) {
         if (j.stage !== was.stage && j.stage === "needs-human") say("needs-human", j, `needs the person: ${j.reason ?? "no reason given"}`);
         if (j.stage !== was.stage && j.stage === "needs-info")
           say("needs-info", j, `intake wants answers before it can be built: ${j.reason ?? "see its question"}`);

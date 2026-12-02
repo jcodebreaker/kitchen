@@ -46,6 +46,14 @@ _Avoid_: Iteration, attempt
 A pass back through Build, QA, Review and the Merge check only because staging moved under the Job (its merge conflicted, or the checks went red on the merged result alone). It costs no Round; three in a row go to a person (ADR 0018).
 _Avoid_: Rebase round, conflict round
 
+**Work stream**:
+One part of a big Ticket that intake split off, owning its own files and built by its own builder at the same time as the others, from the same commit; a child Job (`<id>.s<n>`) that ends after Build. The Job waits in Build until every stream is done (ADR 0047).
+_Avoid_: Sub-job, slice (a slice is a later Ticket of its own), subagent
+
+**Join**:
+Kitchen merging a Job's Work streams onto its branch and running the checks on the whole. A conflict or red checks start a join lane: a builder on the Job branch that makes the parts fit. It costs no Round; two, then a person (ADR 0047).
+_Avoid_: Integration round
+
 ### Running the queue
 
 **Orchestrator**:

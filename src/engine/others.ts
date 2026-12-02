@@ -65,7 +65,8 @@ function entry(repo: string, j: Job): string {
 
 /** Intake's view of the rest of the queue, or "" when this is the only job. */
 export function queueSection(repo: string, job: Job, jobs: Job[], now = Date.now()): string {
-  const others = jobs.filter((j) => j.id !== job.id);
+  // ADR 0047: a work stream is part of its job, never a job of its own here.
+  const others = jobs.filter((j) => j.id !== job.id && !j.stream);
   const open = others.filter((j) => j.stage !== "done" && j.stage !== "rejected");
   const recent = others
     .filter((j) => j.stage === "done" && now - Date.parse(j.doneAt ?? j.updatedAt) < RECENT_MS)
@@ -101,7 +102,7 @@ export function queueSection(repo: string, job: Job, jobs: Job[], now = Date.now
 export function afterSection(repo: string, job: Job, jobs: Job[]): string {
   if (!job.after?.length) return "";
   const lines = job.after.map((a) => {
-    const j = jobs.find((x) => num(x.id) === num(a));
+    const j = jobs.find((x) => !x.stream && num(x.id) === num(a));
     if (!j) return `- ${a}: no such job`;
     const how =
       j.stage === "done" && j.merged

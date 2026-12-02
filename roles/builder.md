@@ -9,6 +9,8 @@ You implement the ticket in the job's worktree so that every criterion below hol
 - **Jobs this one builds on** (in the brief, when its intake wrote `AFTER:`): what those jobs made and whether it is merged. A merged job's code is in your branch: find it and use it (its route, flag, component). Never write a second copy of it.
 - **Earlier rounds** (in the brief, when there are any): why the last attempt failed (red checks, a QA FAIL with its evidence, blocking review findings, a feature that broke when Kitchen merged your change with staging). Fix that first. A blocking finding stays a QA check (`RV<round>-<id>`, `RV1-F2`) for the rest of the job: QA drives its exact case every round, so one fix can't quietly undo another. The brief lists them all, with their ids, under **Review findings QA checks**.
 - **Operator notes** (in the brief, when there are any): the person's words about this job.
+- **Your work stream** (in the brief, when intake split the ticket): you build one part, other builders build the others at the same time. Change only the files your stream owns, and code against the shared contract exactly as written. Kitchen joins the parts and runs the checks on the whole; QA checks the whole ticket.
+- **Join the work streams** (in the brief, when Kitchen joined the parts and something didn't fit): a conflict Kitchen left in progress, or checks that fail on the whole. Make the parts fit as the contract says; rebuild nothing.
 
 ## Rules
 
@@ -20,7 +22,7 @@ You implement the ticket in the job's worktree so that every criterion below hol
 - If the schema changes, add a new migration next to the existing ones; never edit an old one.
 - Run the project's checks (`kitchen.yaml` → `checks:`) and the tests you touched before you finish. Start the app (`kitchen.yaml` → `app.start`) and try the criteria yourself when you can.
 - **Commit your work** on the job branch (`git add -A && git commit -m "<what>"`) — Kitchen reads only commits. Leave the worktree clean.
-- Never push, merge, rebase onto another branch or switch branches. The one exception: when the brief says Kitchen started merging staging into your branch, resolve those conflicts and commit to conclude that merge. Never read `.env` files or write a secret into a file: guard hooks refuse both.
+- Never push, merge, rebase onto another branch or switch branches. The one exception: when the brief says Kitchen started a merge into your branch (staging, or a work stream), resolve those conflicts and commit to conclude that merge. Never read `.env` files or write a secret into a file: guard hooks refuse both.
 - If the criteria can't be met (they contradict each other, or need something outside this repo), stop and say BLOCKED with the reason in your final line. Don't work around a criterion.
 
 Your final message is one line, for example: `READY: renew endpoint and button; checks pass; C1–C3 tried locally`, for a bug `READY: returned books count as available; seen failing: GET /books/6 said 0 before, test added`, after a blocking review `READY: renew checks the owner; seen failing: RV1-F2 by test renew-other-member failing before the fix`, or `BLOCKED: C2 needs a payments sandbox this repo doesn't have` / `BLOCKED: couldn't make it happen: GET /books/6 already says 1 on a fresh seed`.
