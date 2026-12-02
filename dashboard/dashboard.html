@@ -120,7 +120,23 @@ button.ws.dot:active .logo::after,button.ws.dot[aria-expanded="true"] .logo::aft
 .nav.addr:hover,.nav.addr:hover .si{color:var(--fg2)}
 .side .lbl{font-size:11px;font-weight:600;letter-spacing:.02em;color:var(--faint);padding:16px 8px 6px}
 .side .lbl.first{padding-top:6px}
-.side .foot{margin-top:auto;padding:8px 0 0;display:flex;align-items:center}
+.side .foot{margin-top:auto;padding:8px 0 0;display:flex;align-items:stretch;gap:6px}
+.side .foot>.ib{height:auto;min-height:var(--ctl);align-self:stretch;border-radius:10px}
+/* ADR 0048 §7: Sous-chef's card */
+.chefc{flex:1;min-width:0;display:flex;align-items:center;gap:9px;padding:8px 9px;border-radius:10px;text-align:left;background:var(--raise);box-shadow:0 0 0 1px var(--line),0 1px 2px rgba(0,0,0,.04);transition:box-shadow .15s}
+.chefc:hover{box-shadow:0 0 0 1px var(--line2),0 2px 8px rgba(0,0,0,.08)}
+.chefc:active{transform:scale(.99)}
+.chefc .hat{width:26px;height:26px;border-radius:8px;background:var(--acc-bg);color:var(--acc);display:grid;place-items:center;position:relative;flex:none}
+.chefc .hat::after{content:"";position:absolute;right:-2px;bottom:-2px;width:8px;height:8px;border-radius:4px;background:var(--faint);box-shadow:0 0 0 2px var(--raise)}
+.chefc .hat.on::after{background:var(--ok);animation:pulse 2.4s ease-in-out infinite}
+.chefc .hat.bad::after{background:var(--fail)}
+.chefc .hat.off{background:var(--band);color:var(--mute)}
+.chefc .tx{min-width:0;flex:1}
+.chefc b{display:block;font-weight:600;font-size:12.5px;line-height:1.2}
+.chefc small{display:block;font-size:11px;line-height:1.35;color:var(--mute);font-variant-numeric:tabular-nums}
+.chefc small+small{color:var(--faint)}
+.chefc .k{display:grid;color:var(--faint)}
+.chefc:hover .k{color:var(--fg2)}
 /* Add a source: the hint, in a popover under its row */
 .rpop{position:absolute;left:10px;width:290px;z-index:40;background:var(--raise);border-radius:10px;box-shadow:var(--pop);padding:11px 13px;font-size:12.5px;line-height:1.5;color:var(--fg2);animation:drop .14s var(--ease)}
 .rpop b{display:block;font-weight:600;color:var(--fg);margin-bottom:4px}
@@ -985,7 +1001,7 @@ button.fl:hover{text-decoration-color:currentColor}
     <button class="nav" data-sec="g-you" onclick="jump('g-you')"><span class="si" id="nYouI"></span>Needs you<span class="bdg act" id="sYou"></span></button>
     <button class="nav" data-sec="g-run" onclick="jump('g-run')"><span class="si" id="nRunI"></span><span id="sRunN">Running</span><span class="bdg" id="sRun"></span></button>
     <button class="nav" data-sec="g-done" onclick="jump('g-done')"><span class="si" id="nDoneI"></span>Done<span class="bdg" id="sDone"></span></button>
-    <div class="foot"><button class="ib" id="thB" onclick="toggleTheme()" aria-label="Appearance" title="Appearance"></button></div>
+    <div class="foot"><button type="button" class="chefc" id="sousC" data-act="copy-cmd" data-cmd="kitchen sous-chef" hidden></button><button class="ib" id="thB" onclick="toggleTheme()" aria-label="Appearance" title="Appearance"></button></div>
   </nav>
   <main class="main">
     <div class="top">
@@ -1047,6 +1063,7 @@ function restarted(){
 /* ───────── icons ───────── */
 const sv=(d,w=16)=>`<svg width="${w}" height="${w}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
 const I={
+  term:sv('<rect x="1.8" y="2.8" width="12.4" height="10.4" rx="2"/><path d="M4.6 6.4L6.6 8l-2 1.6M8.4 9.8h3"/>',14),
   chef:sv('<path d="M4.8 9.6V13h6.4V9.6"/><path d="M4.8 9.6a2.6 2.6 0 0 1-.5-5.1A3 3 0 0 1 8 2.6a3 3 0 0 1 3.7 1.9 2.6 2.6 0 0 1-.5 5.1"/><path d="M4.8 11.3h6.4"/>'),
   msg:sv('<path d="M2.5 4.5a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2H8l-3.2 2.4V11.5h-.3a2 2 0 0 1-2-2z"/>'),
   up:sv('<path d="M8 12.5v-9M4 7l4-4 4 4"/>',14), pause:sv('<path d="M5.5 3.5v9M10.5 3.5v9"/>',14), play:sv('<path d="M5 3.2l7.5 4.8L5 12.8z"/>',14),
@@ -1402,7 +1419,7 @@ function renderCounts(){
   renderOCounts();$("#sYou").textContent=you.length||"";$("#nYouI").innerHTML=you.length?S.you:S.wait; /* orange only when something needs you */$("#sRun").textContent=run.length||"";{const q=queueWords(!!snap.runner.running,run);$("#sRunN").textContent=q.group;$("#nRunI").innerHTML=q.busy?SB.run:S.wait}$("#sDone").textContent=done.length||"";
   $("#wsName").textContent=snap.repo;const allYou=you.length+otherYou();document.title=(allYou?`(${allYou}) `:"")+"Kitchen · "+snap.repo;
   $("#tCost").textContent="$"+snap.usdToday.toFixed(2)+" today";$("#tCost").title="$"+snap.usdToday.toFixed(2)+" today, $"+snap.usdTotal.toFixed(2)+" in all, by the lane sessions kitchen run started";
-  $("#foot").innerHTML=`${sousLine()}${modelLine()}Orchestrator: ${esc(snap.runner.text)}${snap.runner.running?"":`. Jobs move only while <span class="mono">kitchen run</span> works the queue.`}${snap.corrupt.length?` · Unreadable job folders: ${esc(snap.corrupt.join(", "))}`:""}`;
+  paintSous();$("#foot").innerHTML=`${modelLine()}Orchestrator: ${esc(snap.runner.text)}${snap.runner.running?"":`. Jobs move only while <span class="mono">kitchen run</span> works the queue.`}${snap.corrupt.length?` · Unreadable job folders: ${esc(snap.corrupt.join(", "))}`:""}`;
 }
 function replaceRow(j){if(!j)return;const n=$("#rw-"+CSS.escape(j.id));if(n)keepFocus(()=>{n.outerHTML=view==="board"?cardHTML(j):rowHTML(j);just.delete(j.id);sigs[j.id]=sigOf(j);grow()})}
 function keepFocus(fn){
@@ -2154,12 +2171,16 @@ $$(".nav[data-osec]").forEach(b=>b.addEventListener("click",()=>goOuter(b.datase
 /* ───────── models (ADR 0023): the orchestrator line says the tool and each lane's model; a click changes them ───────── */
 const TOOLN={claude:"Claude Code",codex:"Codex"};
 let MODELS=null,mAt=0;
-/* ADR 0046: Sous-chef in the footer: watching or not, its last note on this repo's jobs, and what it spent (no limit). */
-function sousLine(){const c=snap&&snap.sousChef;if(!c)return "";
-  const spent=`$${c.today.toFixed(2)} today`;
-  if(c.running&&!c.responding)return `<span class="sc off" title="${esc(c.text)}"><span class="pulse"></span>Sous-chef is not responding: no output since it was woken · ${spent}</span><br>`;
-  return c.running?`<span class="sc" title="${esc(c.text)}"><span class="pulse"></span>Sous-chef is watching${c.lastNote?` · last note ${short(since(c.lastNote))} ago`:""} · ${spent}</span><br>`
-    :`<span class="sc off" title="${esc(c.text)}"><span class="pulse"></span>Sous-chef is not running: <span class="mono">kitchen sous-chef</span> starts it${c.total?` · ${spent}`:""}</span><br>`}
+/* ADR 0046, ADR 0048 §7: Sous-chef's card at the foot of the sidebar, the one place its status shows: watching, not
+   responding or not running (a dot), its last note on this repo's jobs and what it spent; a click copies the command that
+   opens its terminal (kitchen sous-chef). */
+function paintSous(){const b=$("#sousC"),c=snap&&snap.sousChef;if(!b)return;b.hidden=!c;if(!c)return;
+  const st=c.running&&!c.responding?"bad":c.running?"on":"off",spent=`$${c.today.toFixed(2)} today`;
+  const word=st==="on"?"Watching":st==="bad"?"Not responding":"Not running";
+  const l1=word,l2=[st==="on"&&c.lastNote?`Note ${short(since(c.lastNote))} ago`:"",c.running||c.total?spent:""].filter(Boolean).join(" · "),sub=[l1,l2].filter(Boolean).join(" · ");
+  const h=`<span class="hat ${st}">${I.chef}</span><span class="tx"><b>Sous-chef</b><small>${esc(l1)}</small>${l2?`<small>${esc(l2)}</small>`:""}</span><span class="k" aria-hidden="true">${I.term}</span>`;
+  if(b.innerHTML!==h)b.innerHTML=h;
+  b.title=`${c.text}. Its terminal: kitchen sous-chef (click to copy)`;b.setAttribute("aria-label",`Sous-chef: ${sub}. Copy kitchen sous-chef, the command that opens its terminal`)}
 function modelLine(){if(!snap||!snap.models||!snap.models.length)return "";
   return `<button type="button" class="mline" data-mline aria-haspopup="dialog" aria-expanded="${!$("#mpop").hidden}" title="Each lane's model: change one">${esc(TOOLN[snap.tool]||snap.tool||"")} · ${snap.models.map(m=>`${esc(m.lane)} <b>${esc(m.model)}</b>`).join(" · ")}</button> · `}
 async function modelsPop(show){const p=$("#mpop");show=show===undefined?p.hidden:show;p.hidden=!show;$$("[data-mline]").forEach(b=>b.setAttribute("aria-expanded",String(show)));if(!show)return;
