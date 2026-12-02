@@ -63,3 +63,6 @@ What the code does where the decision above leaves room, and the one place it di
 - **A stream that stops.** Its job goes to needs-human with the stream's reason; the other streams finish their lane but none starts while the job waits. Once the person answers the job (`kitchen feedback`), the stopped stream builds again with their words in its brief.
 - **What the person does to the job, its streams follow:** pause, stop, resume, remove, restore and reject. A stream never shows as a job of its own: not on the board, in `kitchen status`, `kitchen report`, intake's view of the queue or triage.
 - **`build.streams`** is `on` by default (`true`/`false` read as on/off). Off, intake's section is ignored.
+- **After the join.** Once joined, the streams' worktrees and branches are removed (their jobs' folders stay). While Kitchen joins (merge and checks), the job takes one lane's room under `parallel`, as a Build's checks do.
+- **The person acts on the job, never on a stream.** `kitchen reject` and `remove` refuse a stream's id. While the streams aren't joined, an answer to the job sends it back to Build only.
+- **The bench's slices arm** files each part as its own ticket after the one it needs (`AFTER:`), the way a ticket is sliced today, so it is sequential by nature.

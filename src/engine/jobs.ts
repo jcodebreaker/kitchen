@@ -92,6 +92,7 @@ import {
 } from "./store.ts";
 import {
   createStreams,
+  dropStreams,
   type JoinState,
   joinBrief,
   joinProblem,
@@ -399,14 +400,14 @@ async function joinStreams(repo: string, cfg: Config, id: string): Promise<strin
     try {
       const s = await joinOnce(repo, cfg, job, kids);
       const problem = joinProblem(s);
-      if (!problem)
-        return (
-          await moveOn(repo, findJob(repo, id), "qa", `${id}  joined its ${kids.length} work streams, checks pass → qa`, {
-            patch: (j) => {
-              if (j.streams) j.streams.phase = "joined";
-            },
-          })
-        ).line;
+      if (!problem) {
+        const f = await moveOn(repo, findJob(repo, id), "qa", `${id}  joined its ${kids.length} work streams, checks pass → qa`, {
+          patch: (j) => {
+            if (j.streams) j.streams.phase = "joined";
+          },
+        });
+        return `${f.line}${await dropStreams(repo, findJob(repo, id))}`;
+      }
       return (await joinLane(repo, findJob(repo, id), problem)).line;
     } catch (e) {
       const why = `the join of its work streams failed: ${(e as Error).message.split("\n")[0]}`;
@@ -879,6 +880,8 @@ async function movedOthers(repo: string, job: Job): Promise<string | null> {
       const km = j?.kitchenMove;
       fine =
         now === was ||
+        // ADR 0047: Kitchen deletes a work stream's branch once its job joined them.
+        (!now && !!j?.stream) ||
         (!!km && km.tip === now && Date.parse(km.at) >= since) ||
         !!j?.agentRuns.some((a) => a.stage === "build" && (!a.end || Date.parse(a.end) >= since));
       return undefined;
@@ -1166,22 +1169,56 @@ export type Finished = { id: string; from: Lane; to: Stage | null; line: string 
 /** Who moves a job: the orchestrator after a lane, or the person (`kitchen merge`). */
 type Who = "orchestrator" | "person";
 
-async function refuseLane(repo: string, job: Job, why: string): Promise<Finished> {
+async function refuseLane(repo: string, job: Job, why: string, o: { checks?: JoinState["checks"] } = {}): Promise<Finished> {
   const dir = jobDirOf(repo, job.id);
   const lane = job.running?.lane ?? (job.stage as Lane);
   const tries = (job.tries ?? 0) + 1;
   writeAtomic(path.join(dir, "refused.txt"), `${why}\n`);
   await closeRun(repo, job, false, why);
-  // ADR 0047 §4: a join lane has JOIN_LIMIT in all, whatever ended the ones before.
+  // ADR 0047 §4: a join lane has JOIN_LIMIT in all, whatever ended the ones before, and the next one's brief says
+  // what the join is now (the merge Kitchen left concluded or not, the checks).
   const joins = job.streams?.phase === "join" ? (job.streams.joins ?? 0) : 0;
+  if (job.streams?.phase === "join") await rewriteJoin(repo, job, o.checks);
   if (tries >= MAX_TRIES || joins >= JOIN_LIMIT) {
     const what = joins >= JOIN_LIMIT ? `the join lane failed ${joins} times` : `the ${lane} lane failed ${tries} times`;
     await moveJob(repo, job.id, "needs-human", { reason: `${what}: ${why}`, who: "orchestrator" });
     if (!job.stream) writeReport(repo, findJob(repo, job.id));
-    return { id: job.id, from: lane, to: "needs-human", line: `${job.id}  ${lane} refused ${tries} times → needs-human: ${why}` };
+    return {
+      id: job.id,
+      from: lane,
+      to: "needs-human",
+      line: `${job.id}  ${joins >= JOIN_LIMIT ? `join lane refused (${joins} of ${JOIN_LIMIT})` : `${lane} refused ${tries} times`} → needs-human: ${why}`,
+    };
   }
   await updateJob(repo, job.id, (j) => ({ ...j, running: null, tries }));
-  return { id: job.id, from: lane, to: null, line: `${job.id}  ${lane} again (try ${tries + 1} of ${MAX_TRIES}): ${why}` };
+  return {
+    id: job.id,
+    from: lane,
+    to: null,
+    line: joins
+      ? `${job.id}  another join lane (${joins + 1} of ${JOIN_LIMIT}, not a round): ${why}`
+      : `${job.id}  ${lane} again (try ${tries + 1} of ${MAX_TRIES}): ${why}`,
+  };
+}
+
+/**
+ * ADR 0047 §4: join.json after a refused join lane: a merge is in progress only while the worktree still has one, the
+ * streams still to merge are the ones the branch lacks, and the checks are this lane's (none when they didn't run).
+ */
+async function rewriteJoin(repo: string, job: Job, checks: JoinState["checks"] = null): Promise<void> {
+  const dir = jobDirOf(repo, job.id);
+  const was = readJoin(dir, job.round);
+  const wt = job.worktree || worktreeOf(repo, job.id);
+  const merging = !!(await revParse(wt, "MERGE_HEAD"));
+  const left = await unjoined(repo, job, streamsOf(repo, job.id)).catch(() => [] as Job[]);
+  const n = (k: Job) => k.stream?.n ?? 0;
+  writeJoin(dir, job.round, {
+    at: new Date().toISOString(),
+    merged: was?.merged ?? [],
+    conflict: merging ? (was?.conflict ?? null) : null,
+    pending: left.map(n).filter((x) => !(merging && was?.conflict?.n === x)),
+    checks,
+  });
 }
 
 async function closeRun(repo: string, job: Job, ok: boolean, line: string) {
@@ -1392,8 +1429,11 @@ async function finishLane(repo: string, id: string, key?: string): Promise<Finis
         `${job.id}  built (${ahead} commit${ahead === 1 ? "" : "s"}) → done: work stream s${job.stream.n} of ${job.stream.parent} (the checks run on the join)`,
       );
     const c = await buildChecks(repo, cfg, job, wt);
-    if (!c.ok) return refuseLane(repo, job, `the checks failed: ${c.bad?.name} (exit ${c.bad?.exit ?? "timeout"}); the log is ${path.relative(repo, c.log)}`);
-    return moveOn(
+    if (!c.ok)
+      return refuseLane(repo, job, `the checks failed: ${c.bad?.name} (exit ${c.bad?.exit ?? "timeout"}); the log is ${path.relative(repo, c.log)}`, {
+        checks: { ok: false, name: c.bad?.name, exit: c.bad?.exit },
+      });
+    const built = await moveOn(
       repo,
       job,
       "qa",
@@ -1404,6 +1444,8 @@ async function finishLane(repo: string, id: string, key?: string): Promise<Finis
         },
       },
     );
+    // ADR 0047: joined, the streams' worktrees and branches go.
+    return joining ? { ...built, line: `${built.line}${await dropStreams(repo, job)}` } : built;
   }
   if (lane === "qa" && isCheck(job)) return finishCheck(repo, cfg, job);
   if (lane === "qa") {

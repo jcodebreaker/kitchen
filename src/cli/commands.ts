@@ -98,7 +98,9 @@ export function status(repo: string, out: Out, opts: { json?: boolean; all?: boo
 /** `kitchen report`: what the queue did, from the job folders and the ledger. */
 export function report(repo: string, out: Out, opts: { json?: boolean } = {}): number {
   const jobs = scanJobs(repo).flatMap((e) => (e.job && !e.job.stream ? [e.job] : []));
-  const lines = readLedger(repo);
+  // ADR 0047: the jobs' own lines: a work stream's moves (its escalation too) are its job's, counted once there.
+  const ids = new Set(jobs.map((j) => j.id));
+  const lines = readLedger(repo).filter((l) => ids.has(l.job));
   const by = (s: string) => jobs.filter((j) => j.stage === s).length;
   const ended = jobs.filter((j) => j.stage === "done" || j.stage === "ready");
   // ADR 0018: a catch-up (staging moved under the job) opens a round folder but is no round of work. The ledger marks them.

@@ -10,7 +10,8 @@ import path from "node:path";
 import { branchExists, commitArgs, git, revParse } from "./git.ts";
 import { matchPath } from "./lanes.ts";
 import { JOIN_LIMIT, type Job, streamId } from "./machine.ts";
-import { createStream, jobDirOf, kitchenMoves, roundDir, shortTitle, updateJob, worktreeOf, writeAtomic } from "./store.ts";
+import { dropTrial } from "./staging.ts";
+import { createStream, jobDirOf, kitchenMoves, roundDir, shortTitle, streamsOf, updateJob, worktreeOf, writeAtomic } from "./store.ts";
 
 export type Stream = { name: string; goal: string; owns: string[] };
 /** Intake's split: the streams, in order, and the shared contract every stream's brief quotes word for word. */
@@ -45,8 +46,12 @@ export function filesOverlap(a: string, b: string): boolean {
     const [px, py] = [x.split(GLOB)[0], y.split(GLOB)[0]];
     return px.startsWith(py) || py.startsWith(px);
   }
-  const [g, f] = gx ? [x, y] : [y, x];
-  return matchPath(g, f) || g.split(GLOB)[0].startsWith(`${f}/`);
+  // A glob and a path: a file it matches; a folder (`src/lib/`, or a last part with no dot) when either's fixed start
+  // is the start of the other's (`src/**/*.ts` and `src/lib/` meet).
+  const [g, f, raw] = gx ? [x, y, b] : [y, x, a];
+  const fixed = g.split(GLOB)[0];
+  const folder = raw.endsWith("/") || !(f.split("/").pop() ?? "").includes(".");
+  return matchPath(g, f) || (folder && (`${f}/`.startsWith(fixed) || fixed.startsWith(`${f}/`)));
 }
 
 /**
@@ -296,3 +301,20 @@ export async function unjoined(repo: string, job: Job, streams: Job[]): Promise<
 }
 
 export const writeJoin = (dir: string, round: number, s: JoinState) => writeAtomic(joinFile(dir, round), `${JSON.stringify(s, null, 2)}\n`);
+
+/**
+ * ADR 0047: once the job joined its streams, their worktrees and branches go (the job branch holds their commits; the
+ * stream jobs' folders stay). Idempotent. The line's tail: "; its 3 work streams' worktrees and branches removed", or "".
+ */
+export async function dropStreams(repo: string, job: Job): Promise<string> {
+  let n = 0;
+  for (const k of streamsOf(repo, job.id)) {
+    const wt = k.worktree || worktreeOf(repo, k.id);
+    const had = fs.existsSync(wt) || (await branchExists(repo, k.branch));
+    await dropTrial(repo, wt);
+    await git(repo, ["branch", "-D", k.branch], { allowFail: true });
+    if (had) n++;
+  }
+  if (n) await git(repo, ["worktree", "prune"], { allowFail: true });
+  return n ? `; its ${n} work streams' worktrees and branches removed` : "";
+}

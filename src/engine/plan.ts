@@ -18,7 +18,7 @@
 // - ADR 0028: a check (intake → QA → done) is never sent to Build: one found there (moved by hand) waits for you.
 // - ADR 0047: a job split into work streams waits in Build while they build; each stream is a job of its own in Build
 //   and takes room like any lane. A stream starts only while its job is in Build, and never shows under you: its
-//   job does.
+//   job does. Once every stream is done, the job's join (Kitchen's merge and checks) takes one lane's room.
 import { isCheck, isLane, type Job, type Lane, PR_OPEN_WORDS, prOpen, streamsBuilding } from "./machine.ts";
 
 export type Plan = {
@@ -66,11 +66,15 @@ export function planWave(
       const kids = jobs.filter((k) => k.stream?.parent === j.id);
       const done = kids.filter((k) => k.stage === "done").length;
       const n = j.streams?.ids.length ?? kids.length;
-      plan.held.push({
-        id: j.id,
-        lane: "build",
-        why: done < n ? `its ${n} work streams are building (${done} of ${n} done)` : `Kitchen joins its ${n} work streams`,
-      });
+      // Every stream done: Kitchen joins them and runs the checks, which take a lane's room like a Build's checks do.
+      if (done >= n) {
+        const since =
+          kids
+            .map((k) => k.doneAt ?? k.updatedAt)
+            .sort()
+            .at(-1) ?? j.updatedAt;
+        plan.running.push({ id: j.id, lane: "build", since });
+      } else plan.held.push({ id: j.id, lane: "build", why: `its ${n} work streams are building (${done} of ${n} done)` });
       continue;
     }
     if (j.stage === "needs-info") plan.you.push({ id: j.id, stage: j.stage, why: j.pausedReason ?? "intake asked a question" });

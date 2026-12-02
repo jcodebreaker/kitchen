@@ -7,6 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, test } from "vitest";
+import { report } from "../cli/commands.ts";
 import { loadConfig } from "../config.ts";
 import { snapshot } from "../dashboard/data.ts";
 import { detail } from "../dashboard/detail.ts";
@@ -53,6 +54,11 @@ test("parseStreams refuses a split that breaks a rule: 2-5 streams, a file owned
   assert.match(why("## Work streams\n\n### a\nGOAL: g\n\n### b\nGOAL: g\nOWNS: b.txt\n\n### Contract\nx\n"), /"a" owns no files/);
   assert.equal(filesOverlap("src/a.ts", "src/ab.ts"), false);
   assert.equal(filesOverlap("./lib/x.js", "lib/x.js"), true);
+  // A glob and a folder meet when either's fixed start is the start of the other's.
+  assert.equal(filesOverlap("src/**/*.ts", "src/lib/"), true);
+  assert.equal(filesOverlap("src/lib", "src/**/*.ts"), true);
+  assert.equal(filesOverlap("src/**/*.ts", "README.md"), false);
+  assert.equal(filesOverlap("lib/*.js", "src/"), false);
 });
 
 test("streamBrief: each stream gets its part, the others' names and files, and the same contract word for word", () => {
@@ -90,6 +96,10 @@ test("planWave: a split job waits in Build; its streams start, each taking room 
   // A stream whose job is paused (or needs a person) doesn't start.
   const paused = planWave([{ ...jobs[0], stage: "paused" } as Job, jobs[1]], { parallel: 4 });
   assert.deepEqual([paused.start, paused.held.map((x) => x.why)], [[], ["its job 001-big is paused"]]);
+  // Every stream done: the join (Kitchen's merge and checks) takes a lane's room.
+  const done = (k: Job) => ({ ...k, stage: "done" }) as Job;
+  const joining = planWave([jobs[0], done(jobs[1]), done(jobs[2]), jobs[3], jobs[4]], { parallel: 1 });
+  assert.deepEqual([joining.running.map((x) => `${x.id} ${x.lane}`), joining.start, joining.held.map((x) => x.id)], [["001-big build"], [], ["002-other"]]);
 });
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "kitchen-streams-"));
@@ -178,6 +188,21 @@ test("a split job waits in Build until every stream is done; the join merges the
   assert.equal(g(r, "show", `${j.branch}:a.txt`), "A");
   assert.equal(g(r, "show", `${j.branch}:b.txt`), "B");
   assert.ok(fs.existsSync(path.join(jobDirOf(r, id), "rounds", "1", "checks.json")), "the checks ran on the join");
+  // Joined: the streams' worktrees and branches are gone; each stream's sessions still open from the job's Build step.
+  assert.match(b2.done.line, /its 2 work streams' worktrees and branches removed/);
+  assert.ok(!fs.existsSync(path.join(r, ".worktrees", s1)) && !fs.existsSync(path.join(r, ".worktrees", s2)));
+  assert.equal(g(r, "branch", "--list", `kitchen/${id}.s*`), "");
+  const runs = (await detail(r, id)).tl.find((s) => s.stage === "build")?.streams?.map((x) => x.runs.map((k) => `${k.job} ${k.nm} ${k.st}`));
+  assert.deepEqual(runs, [[`${s1} Builder 1 · alpha ok`], [`${s2} Builder 2 · beta ok`]]);
+  // A stream is rejected or removed only with its job.
+  for (const [verb, act] of [
+    ["reject", control.reject],
+    ["remove", control.remove],
+  ] as const) {
+    const said: string[] = [];
+    assert.equal(await act(r, s1, (l: string) => said.push(l)), 1);
+    assert.match(said.join(""), new RegExp(`a work stream of ${id}: act on its job: kitchen ${verb} 001`));
+  }
 });
 
 test("a join conflict starts a join lane on the job branch: not a round; past the limit it goes to a person", async () => {
@@ -220,8 +245,12 @@ test("a join conflict starts a join lane on the job branch: not a round; past th
     assert.ok("brief" in sk);
     assert.match(fs.readFileSync(sk.brief, "utf8"), new RegExp(`join lane ${k} of 2[\\s\\S]*checks fail on the whole`));
     const f = await fin(r2, id2);
-    if (k === 1) assert.match(f.line, /the checks failed: guard/);
-    else assert.deepEqual([f.to, findJob(r2, id2).pausedReason?.startsWith("the join lane failed 2 times")], ["needs-human", true]);
+    if (k === 1) {
+      assert.match(f.line, /another join lane \(2 of 2, not a round\): the checks failed: guard/);
+      // The next join lane's brief is told the truth: nothing in progress, the checks red.
+      const js = JSON.parse(fs.readFileSync(path.join(jobDirOf(r2, id2), "rounds", "1", "join.json"), "utf8"));
+      assert.deepEqual([js.conflict, js.checks?.ok, js.checks?.name], [null, false, "guard"]);
+    } else assert.deepEqual([f.to, findJob(r2, id2).pausedReason?.startsWith("the join lane failed 2 times")], ["needs-human", true]);
   }
 });
 
@@ -237,6 +266,14 @@ test("a stream refused three times sends its job to a person; once answered, the
   const j = findJob(r, id);
   assert.deepEqual([j.stage, j.escalatedFrom], ["needs-human", "build"]);
   assert.match(j.pausedReason ?? "", /work stream s1 "alpha" stopped: the build lane failed 3 times/);
+  // Counted once, on the job: the stream's own escalation isn't the report's.
+  const rep: string[] = [];
+  report(r, (l) => rep.push(l), { json: true });
+  assert.equal(JSON.parse(rep.join("\n")).escalations, 1);
+  // Its streams aren't joined: the person's answer can't send it past Build.
+  const no: string[] = [];
+  assert.equal(await control.feedback(r, id, "go on", (l) => no.push(l), { to: "qa" }), 1);
+  assert.match(no.join(""), /its work streams aren't joined yet/);
   // The other stream doesn't start while its job waits for the person.
   assert.ok(!(await next(r)).start.some((x) => x.id.startsWith(id)));
   assert.equal(await control.feedback(r, id, "a.txt may be empty", quiet), 0);
