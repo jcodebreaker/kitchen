@@ -10,9 +10,10 @@
 // Both are capped: a long queue never crowds out the brief.
 import fs from "node:fs";
 import path from "node:path";
-import { claimOf, criteriaOf, leftOutOf } from "./lanes.ts";
+import { claimOf, criteriaOf, leftOutOf } from "./intake.ts";
 import type { Job } from "./machine.ts";
 import { jobDirOf } from "./store.ts";
+import { fence } from "./text.ts";
 
 /** Merged jobs stay in intake's view this long, at most this many. */
 const RECENT_MS = 7 * 24 * 3600 * 1000;
@@ -26,11 +27,6 @@ const num = (id: string) => Number(id.split("-")[0]);
 const cut = (s: string, n: number) => {
   const t = s.replace(/\s+/g, " ").trim();
   return t.length > n ? `${t.slice(0, n - 1)}…` : t;
-};
-const fence = (s: string) => {
-  let f = "~~~~";
-  while (s.includes(f)) f += "~";
-  return f;
 };
 
 function ticketText(dir: string): string {
