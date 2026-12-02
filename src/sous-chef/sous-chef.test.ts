@@ -1,17 +1,25 @@
 // ADR 0046: Sous-chef's detection rules on fixture repos (quiet, crashed, run-stopped, a move to the person), the
 // reminder's timing, the verbs that refuse without the person's words, and the guard hook of its session.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, test } from "vitest";
-import { handBack, overrule } from "../engine/control.ts";
+import { handBack, overrule, RESTART_LIMIT, restart } from "../engine/control.ts";
 import type { Job } from "../engine/machine.ts";
 import { createJob, findJob, jobDirOf, updateJob } from "../engine/store.ts";
+import { appendLedger } from "../ledger/append.ts";
 import { processStart } from "../lock.ts";
-import { detect, look, NOTHING_SEEN, QUIET_MS } from "./events.ts";
+import { type Stopped, stoppedFile, withoutSousChef } from "../run/orchestrator.ts";
+import { wake } from "../run/wake.ts";
+import { detect, look, NOTHING_SEEN, QUIET_MS, STOPPED_COOLDOWN_MS } from "./events.ts";
 import { REMIND_AFTER_MS, reminderDue, waitOf } from "./notify.ts";
+import { logSaid, NO_TURN_MS, sousChefStatus, spent, writeBeat } from "./status.ts";
+
+/** The person's stop (kitchen run --stop), with the lanes open then. */
+const writeStopped = (repo: string, lanes: string[]) =>
+  fs.writeFileSync(stoppedFile(repo), JSON.stringify({ at: new Date().toISOString(), lanes } satisfies Stopped));
 
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "kitchen-sous-chef-test-")));
 beforeAll(() => {
@@ -58,6 +66,10 @@ test("quiet: the lane's process lives and its activity had no new line for 10 mi
   );
   assert.match(a.events[0].text, /no new step for 11 min/);
   assert.deepEqual(detect(a.seen, [look(repo)]).events, [], "the same quiet stretch is said once");
+  // Looks a few seconds apart, across a second's edge: still the same stretch (its mark is its last activity).
+  const t = Date.now();
+  const b = detect(NOTHING_SEEN, [look(repo, t)], new Date(t), true);
+  assert.deepEqual(detect(b.seen, [look(repo, t + 7_400)], new Date(t + 7_400)).events, []);
   // Working: written a minute ago.
   const w = await fixture("build", { session: alive(), ago: 60_000 });
   assert.equal(look(w.repo).jobs[0].lane?.state, "working");
@@ -83,14 +95,102 @@ test("run-stopped: no kitchen run while a job could move, said once until a run 
     ["run-stopped"],
   );
   assert.deepEqual(detect(a.seen, [look(repo)]).events, []);
-  // A run lived meanwhile, then stopped again: said again.
-  const again = detect({ ...a.seen, stopped: {} }, [look(repo)]);
+  // A run lived meanwhile and stopped again with nothing changed: not again for 10 minutes (an API outage can't loop
+  // turns); after that, or once a job changed, it is said again.
+  const t = Date.now();
+  const ran = { ...a.seen, stopped: { [repo]: false } };
+  assert.deepEqual(detect(ran, [look(repo, t)], new Date(t)).events, []);
   assert.deepEqual(
-    again.events.map((e) => e.kind),
+    detect(ran, [look(repo, t)], new Date(t + STOPPED_COOLDOWN_MS)).events.map((e) => e.kind),
     ["run-stopped"],
   );
+  // The person stopped it themselves: never said.
+  writeStopped(repo, []);
+  assert.deepEqual(detect(NOTHING_SEEN, [look(repo)], new Date(), true).events, []);
   const waiting = await fixture("needs-human");
   assert.ok(!detect(NOTHING_SEEN, [look(waiting.repo)], new Date(), true).events.length);
+});
+
+test("the person's stop: its lanes are stopped, not crashed; Sous-chef can't restart them or start the run", async () => {
+  const { repo, id } = await fixture("build", { session: dead, ago: 30_000 });
+  writeStopped(repo, [`${id}/m1/build/1`]);
+  const l = look(repo);
+  assert.equal(l.jobs[0].lane?.state, "stopped");
+  assert.ok(l.stoppedByPerson);
+  assert.deepEqual(detect(NOTHING_SEEN, [l], new Date(), true).events, [], "no crashed, no run-stopped");
+  const said: string[] = [];
+  assert.equal(await restart(repo, id, (x) => said.push(x)), 1);
+  assert.match(said[0], /stopped by the person/);
+  process.env.KITCHEN_SOUS_CHEF = "1";
+  try {
+    const lines = ["x"];
+    await wake(repo, lines, { start: () => assert.fail("a run started") });
+    assert.match(lines[0], /the person stopped the run/);
+  } finally {
+    delete process.env.KITCHEN_SOUS_CHEF;
+  }
+});
+
+test("a repo Sous-chef never saw is a first look (no storm), and a failed look keeps what was seen", async () => {
+  const one = await fixture("intake");
+  const seen = detect(NOTHING_SEEN, [look(one.repo)], new Date(), true).seen;
+  const two = await fixture("needs-human");
+  const e = detect(seen, [look(one.repo), look(two.repo)]).events;
+  assert.ok(!e.some((x) => x.kind === "needs-human"), JSON.stringify(e));
+  const kept = detect(seen, []).seen;
+  assert.deepEqual(kept, { ...seen, said: seen.said ?? {} });
+});
+
+test("restarts: at most two of a lane in a round, then the job goes to the person", async () => {
+  const child = spawn("sleep", ["60"], { detached: true, stdio: "ignore" });
+  await new Promise((r) => setTimeout(r, 200));
+  const { repo, id } = await fixture("build", { session: { pid: child.pid as number, start: processStart(child.pid as number) }, ago: QUIET_MS + 60_000 });
+  for (let k = 0; k < RESTART_LIMIT; k++)
+    appendLedger(repo, { job: id, stage: "build", round: 1, event: "restart", key: `${id}/restart/${k}`, detail: { lane: "build" } });
+  const said: string[] = [];
+  assert.equal(await restart(repo, id, (x) => said.push(x)), 1);
+  assert.match(said.join("\n"), /2 restarts in round 1 already → needs-human/);
+  assert.equal(findJob(repo, id).stage, "needs-human");
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(child.exitCode !== null || child.signalCode !== null, true, "its session ended");
+});
+
+test("from Sous-chef's session, --person must be words the person said", async () => {
+  const { repo, id } = await fixture("needs-human");
+  process.env.KITCHEN_SOUS_CHEF = "1";
+  try {
+    const said: string[] = [];
+    assert.equal(await overrule(repo, id, "RV1-F1", "let it through", (x) => said.push(x)), 1);
+    assert.match(said[0], /nothing the person said/);
+    assert.equal(await handBack(repo, id, "give up on it", (x) => said.push(x)), 1);
+    assert.match(said[1], /nothing the person said/);
+    logSaid("1. Let it through, and file paging as its own ticket");
+    assert.equal(await overrule(repo, id, "RV1-F1", "let it through", (x) => said.push(x)), 1);
+    assert.match(said[2], /none of its open review findings/, "heard: refused only for the finding");
+  } finally {
+    delete process.env.KITCHEN_SOUS_CHEF;
+  }
+});
+
+test("a run Sous-chef starts is no Sous-chef: its marker and its kitchen shim stay behind", () => {
+  const e = withoutSousChef({
+    KITCHEN_SOUS_CHEF: "1",
+    KITCHEN_SOUS_CHEF_WRITABLE: "/h",
+    PATH: ["/h/.kitchen/sous-chef/bin", "/usr/bin"].join(path.delimiter),
+    HOME: "/h",
+  });
+  assert.deepEqual(e, { PATH: "/usr/bin", HOME: "/h" });
+});
+
+test("the heartbeat says when Sous-chef is woken and takes no turn", () => {
+  const now = Date.now();
+  const beat = { pid: process.pid, start: processStart(process.pid), at: new Date(now).toISOString(), model: "haiku", repos: 1, spend: spent(undefined, 0) };
+  writeBeat({ ...beat, waiting: new Date(now - NO_TURN_MS - 60_000).toISOString() });
+  const s = sousChefStatus(now);
+  assert.ok(s.running && !s.responding);
+  assert.match(s.text, /not responding/);
+  writeBeat({ ...beat, lastTurn: new Date(now).toISOString() });
+  assert.ok(sousChefStatus(now).responding);
 });
 
 test("moves: needs-human, needs-info, a round and a merge are said when they happen, not on the first look", async () => {
@@ -164,6 +264,12 @@ test("the guard hook: Sous-chef never merges, never pushes to staging or main, a
     "npx devkitchen merge 4",
     "node /k/dist/cli.js merge 4",
     "gh pr merge 12 --squash",
+    "kitchen promote 006",
+    "kitchen job start 004 build",
+    "kitchen job finish 004 --key k",
+    "kitchen job next --json",
+    "gh api -X PUT repos/o/r/pulls/12/merge",
+    "gh api repos/o/r/merges -f base=main -f head=x",
     "git push origin staging",
     "git push origin HEAD:main",
     "git push origin kitchen/004-x:integration",

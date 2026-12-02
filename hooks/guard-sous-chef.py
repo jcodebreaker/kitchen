@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Kitchen guard for Sous-chef's session (ADR 0046 §4): merging is never Sous-chef's.
 
-PreToolUse on Bash: refuses `kitchen merge` (also through npx devkitchen or node .../cli.js), `gh pr merge`, and any
+PreToolUse on Bash: refuses `kitchen merge` and `kitchen promote` (also through npx devkitchen or node .../cli.js),
+the orchestrator's own verbs (`kitchen job start|finish|next`: only `kitchen run` drives lanes), `gh pr merge`, a merge
+through the GitHub API (`gh api …/merge` or `…/merges`), and any
 `git push` that would update or delete main, master, a staging branch (`staging`, and each repo's kitchen.yaml
 `staging.branch` / `staging.base`, from KITCHEN_SOUS_CHEF_REPOS) or every branch at once (--all, --mirror).
 PreToolUse on Edit, Write, MultiEdit, NotebookEdit: a file only under KITCHEN_SOUS_CHEF_WRITABLE (Kitchen's own folder
@@ -45,7 +47,7 @@ def staging_names(repos):
 
 
 def is_kitchen(tokens):
-    """The verb a `kitchen …` command line runs (kitchen, npx devkitchen, node <…/cli.js|ts>), or None."""
+    """The verbs a `kitchen …` command line runs (kitchen, npx devkitchen, node <…/cli.js|ts>), or None."""
     while tokens and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", tokens[0]):
         tokens = tokens[1:]
     if tokens and tokens[0] in ("sudo", "command", "env", "exec"):
@@ -66,17 +68,23 @@ def is_kitchen(tokens):
         rest = rest[1:]
     elif cmd != "kitchen":
         return None
-    verbs = [t for t in rest if not t.startswith("-")]
-    return verbs[0] if verbs else ""
+    return [t for t in rest if not t.startswith("-")]
 
 
 def check_bash(command, cwd, protected, branch_of, guard):
     for tokens in guard.segments(command):
-        if is_kitchen(list(tokens)) == "merge":
-            return "Blocked by Kitchen: Sous-chef never merges. `kitchen merge` is the person's: tell them the job is ready and let them merge it."
+        verbs = is_kitchen(list(tokens)) or []
+        if verbs[:1] in (["merge"], ["promote"]):
+            return ("Blocked by Kitchen: Sous-chef never merges. `kitchen %s` is the person's: tell them the job is ready "
+                    "and let them do it." % verbs[0])
+        if verbs[:1] == ["job"] and verbs[1:2] and verbs[1] in ("start", "finish", "next"):
+            return ("Blocked by Kitchen: `kitchen job %s` is the orchestrator's. Only `kitchen run` opens and finishes lanes: "
+                    "use kitchen job restart, or kitchen run --wake." % verbs[1])
         toks = [t for t in tokens if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", t)]
         if len(toks) >= 3 and os.path.basename(toks[0]) == "gh" and toks[1] == "pr" and toks[2] == "merge":
             return "Blocked by Kitchen: Sous-chef never merges a pull request (`gh pr merge`): the person does, on GitHub."
+        if len(toks) >= 2 and os.path.basename(toks[0]) == "gh" and toks[1] == "api" and any(re.search(r"/merges?(\b|$)", t) for t in toks[2:]):
+            return "Blocked by Kitchen: Sous-chef never merges, through the GitHub API either: the person does."
     if not re.search(r"\bpush\b", command):
         return None
     for git_dir, flags, positional in guard.pushes(command, cwd):

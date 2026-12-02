@@ -17,7 +17,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { endGroup } from "../agents/session.ts";
 import { loadConfig } from "../config.ts";
-import { appendLedger } from "../ledger/append.ts";
+import { appendLedger, readLedger } from "../ledger/append.ts";
 import { unconfirmed, withFileLock } from "../lock.ts";
 import { PromptSource } from "../sources/prompt.ts";
 import { recordAnswers } from "./clarify.ts";
@@ -37,7 +37,7 @@ import {
   STAGES,
   type Stage,
 } from "./machine.ts";
-import { addMessage, checkText, deliveryOf, type Message, type MessageKind, SOUS_CHEF } from "./messages.ts";
+import { addMessage, checkText, deliveryOf, type Message, type MessageKind, readMessages, SOUS_CHEF } from "./messages.ts";
 import { addNote, type Note } from "./notes.ts";
 import { numOf } from "./refine.ts";
 import { realGh, refuseTarget } from "./staging.ts";
@@ -55,7 +55,7 @@ export async function moveJob(
   to: Stage,
   o: {
     reason?: string;
-    who: "orchestrator" | "person";
+    who: "orchestrator" | "person" | "sous-chef";
     check?: (j: Job) => string | null;
     patch?: (j: Job) => void;
     catchUp?: boolean;
@@ -196,7 +196,7 @@ export async function pause(repo: string, ref: string, out: Out): Promise<number
     out(`${job.id}  pausing after the current step (${job.stage})`);
     return 0;
   }
-  await moveJob(repo, job.id, "paused", { reason: BY_YOU, who: "person" });
+  await moveJob(repo, job.id, "paused", { reason: BY_YOU, who: actor() });
   out(`${job.id}  paused`);
   return 0;
 }
@@ -218,7 +218,7 @@ export async function stop(repo: string, ref: string, out: Out): Promise<number>
   }
   await clearControl(repo, job.id);
   const was = job.running?.lane;
-  await moveJob(repo, job.id, "paused", { reason: BY_YOU_STOPPED, who: "person" });
+  await moveJob(repo, job.id, "paused", { reason: BY_YOU_STOPPED, who: actor() });
   await endLane(job, out);
   out(`${job.id}  stopped${was ? ` (the ${was} agent's result will be dropped)` : ""}`);
   return 0;
@@ -228,7 +228,7 @@ export async function resume(repo: string, ref: string, out: Out): Promise<numbe
   const job = findJob(repo, ref);
   // ADR 0029 §2: QA couldn't test it twice; the person fixed the environment, so QA runs again.
   if (job.stage === "needs-human" && job.escalatedFrom === "qa" && QA_BLOCKED.test(job.pausedReason ?? "")) {
-    await moveJob(repo, job.id, "qa", { who: "person" });
+    await moveJob(repo, job.id, "qa", { who: actor() });
     out(`${job.id}  resumed → qa`);
     return 0;
   }
@@ -244,7 +244,7 @@ export async function resume(repo: string, ref: string, out: Out): Promise<numbe
     return 1;
   }
   const to = job.pausedFrom ?? "intake";
-  await moveJob(repo, job.id, to, { who: "person" });
+  await moveJob(repo, job.id, to, { who: actor() });
   out(`${job.id}  resumed → ${to}`);
   return 0;
 }
@@ -327,7 +327,7 @@ export async function feedback(repo: string, ref: string, text: string, out: Out
     // ADR 0020: a refinement is recorded with its reason, so intake doesn't send the job back for the same one.
     const w = job.waits;
     await moveJob(repo, job.id, "intake", {
-      who: "person",
+      who: actor(),
       patch: (j) => {
         if (w?.for === "refine") j.refined = [...(j.refined ?? []), { reason: w.reason, at: new Date().toISOString() }];
       },
@@ -342,7 +342,7 @@ export async function feedback(repo: string, ref: string, text: string, out: Out
       return 1;
     }
     await say("answer");
-    await moveJob(repo, job.id, to, { who: "person" });
+    await moveJob(repo, job.id, to, { who: actor() });
     out(`${job.id}  → ${to}`);
     return 0;
   }
@@ -354,7 +354,7 @@ export async function feedback(repo: string, ref: string, text: string, out: Out
     await say("follow-up");
     // ADR 0028: a check is run again (QA on the target's tip as it is now), never built.
     const to = isCheck(job) ? "qa" : "build";
-    await moveJob(repo, job.id, to, { who: "person" });
+    await moveJob(repo, job.id, to, { who: actor() });
     out(`${job.id}  follow-up → ${to === "qa" ? "qa: the check runs again" : "build"} (round ${job.round + 1})`);
     return 0;
   }
@@ -378,7 +378,7 @@ export async function promote(repo: string, ref: string, out: Out): Promise<numb
     return 1;
   }
   await moveJob(repo, job.id, "review", {
-    who: "person",
+    who: actor(),
     reason: "promoted by you",
     check: (j) => (promotable(j) ? null : `${j.id} is no longer verified and waiting`),
     patch: (j) => {
@@ -403,7 +403,7 @@ export async function approve(repo: string, ref: string, out: Out): Promise<numb
   const dir = jobDirOf(repo, job.id);
   const check = isCheck(job);
   await moveJob(repo, job.id, check ? "qa" : "build", {
-    who: "person",
+    who: actor(),
     reason: "approved by you",
     check: (j) => (waiting(j) ? null : `${j.id} is no longer waiting for your approval`),
     patch: (j) => {
@@ -450,9 +450,9 @@ export async function remove(repo: string, ref: string, out: Out): Promise<numbe
       archive(j);
       return j;
     });
-  else await moveJob(repo, job.id, "rejected", { reason: "removed by you", who: "person", patch: archive });
+  else await moveJob(repo, job.id, "rejected", { reason: "removed by you", who: actor(), patch: archive });
   await endLane(job, out);
-  appendLedger(repo, { job: job.id, stage: job.stage, round: job.round, event: "remove", key: `${job.id}/remove/${now}`, detail: { who: "person" } });
+  appendLedger(repo, { job: job.id, stage: job.stage, round: job.round, event: "remove", key: `${job.id}/remove/${now}`, detail: { who: actor() } });
   let gone = "";
   if (!merged) {
     const { git } = await import("./git.ts");
@@ -495,7 +495,7 @@ export async function reject(repo: string, ref: string, out: Out): Promise<numbe
     out(`${job.id}  is ${job.stage}: nothing to reject`);
     return 1;
   }
-  await moveJob(repo, job.id, "rejected", { reason: "rejected by you", who: "person" });
+  await moveJob(repo, job.id, "rejected", { reason: "rejected by you", who: actor() });
   // A check's checkout (its QA reads it) goes with it.
   if (isCheck(job)) await (await import("./jobs.ts")).dropCheckCheckout(repo, job.id).catch(() => {});
   out(`${job.id}  rejected${await closePr(repo, job.id, "rejected")}`);
@@ -522,8 +522,13 @@ async function closePr(repo: string, id: string, why: "rejected" | "removed"): P
   return r.code ? `; couldn't close PR #${pr.number}: ${r.stderr.trim().split("\n").pop()}` : `; PR #${pr.number} closed on GitHub`;
 }
 
+/** ADR 0046: restarts of one lane in one round before the job goes to the person. */
+export const RESTART_LIMIT = 2;
+
 /** ADR 0046: Sous-chef's session runs Kitchen's verbs with KITCHEN_SOUS_CHEF set: what they do is Sous-chef's. */
 export const bySousChef = () => process.env.KITCHEN_SOUS_CHEF === "1";
+/** Who a verb's move is recorded as: the person, or Sous-chef when its session runs it (approve, feedback, …). */
+const actor = (): "person" | "sous-chef" => (bySousChef() ? "sous-chef" : "person");
 
 /** ADR 0046: a note of Sous-chef's on the job (each of its actions leaves one). */
 async function sousNote(repo: string, id: string, what: string, ask = false): Promise<Note> {
@@ -568,16 +573,32 @@ export async function restart(repo: string, ref: string, out: Out, o: { note?: s
     return 1;
   }
   const min = Math.round(h.quietMs / 60_000);
-  if (h.state === "working" || h.state === "pending" || h.state === "ended") {
+  if (h.state === "working" || h.state === "pending" || h.state === "ended" || h.state === "stopped") {
     out(
       `${job.id}  not restarted: the ${h.lane} agent ${
         h.state === "working"
           ? `is working (its last step ${min} min ago)`
           : h.state === "pending"
             ? "is starting"
-            : "finished; kitchen run finishes its lane (kitchen run --wake when none runs)"
+            : h.state === "stopped"
+              ? "was stopped by the person (kitchen run --stop): it starts again when they run kitchen run"
+              : "finished; kitchen run finishes its lane (kitchen run --wake when none runs)"
       }`,
     );
+    return 1;
+  }
+  // ADR 0046: at most RESTART_LIMIT restarts of a lane in a round; then the person decides.
+  const before = readLedger(repo).filter(
+    (l) => l.job === job.id && l.event === "restart" && l.round === job.round && (l.detail as { lane?: string } | undefined)?.lane === h.lane,
+  ).length;
+  if (before >= RESTART_LIMIT) {
+    const reason = `the ${h.lane} agent got stuck again after ${before} restarts in round ${job.round}: look at what it does (its activity), then answer`;
+    await moveJob(repo, job.id, "needs-human", { who: bySousChef() ? "sous-chef" : "person", reason });
+    await (await import("../qa/app.ts")).appDown(repo, job.id).catch(() => {});
+    await endLane(job, out);
+    if (bySousChef())
+      await sousNote(repo, job.id, `The ${h.lane} agent got stuck again after ${before} restarts in this round. I stopped it and handed the job to you.`);
+    out(`${job.id}  not restarted: ${before} restarts in round ${job.round} already → needs-human (${reason})`);
     return 1;
   }
   const why =
@@ -618,6 +639,29 @@ export async function restart(repo: string, ref: string, out: Out, o: { note?: s
   return 0;
 }
 
+/**
+ * ADR 0046: from Sous-chef's session, `--person` must be the person's own words: something they typed in its terminal
+ * (the host logs each line) or wrote on the job's thread (the dashboard). A person running the verb themselves is heard.
+ */
+async function heard(repo: string, id: string, words: string): Promise<boolean> {
+  if (!bySousChef()) return true;
+  const norm = (t: string) =>
+    t
+      .toLowerCase()
+      .replace(/[“”"'‘’`]/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  const w = norm(words);
+  const { readSaid } = await import("../sous-chef/status.ts");
+  const texts = [
+    ...readSaid().map((x) => x.text),
+    ...readMessages(jobDirOf(repo, id))
+      .filter((m) => m.who !== "sous-chef")
+      .map((m) => m.text),
+  ];
+  return !!w && texts.some((t) => norm(t).includes(w));
+}
+
 /** The review findings a job's reviews blocked on so far, by their RV id (ADR 0044), the one in the last review too. */
 async function blockedFindings(repo: string, job: Job): Promise<string[]> {
   const { reviewChecks } = await import("./lanes.ts");
@@ -635,6 +679,10 @@ export async function overrule(repo: string, ref: string, finding: string | unde
   const words = person?.trim() ?? "";
   if (!words) {
     out(`${job.id}  not overruled: overruling review is the person's call. Ask them, then pass their own words: --person "<what they said>"`);
+    return 1;
+  }
+  if (!(await heard(repo, job.id, words))) {
+    out(`${job.id}  not overruled: --person "${words}" is nothing the person said (in Sous-chef's terminal or on the job). Ask them, and quote them`);
     return 1;
   }
   if (!finding?.trim()) {
@@ -669,7 +717,7 @@ export async function overrule(repo: string, ref: string, finding: string | unde
   // Waiting for the person after the review that blocked: once nothing it blocked on is left, it goes on.
   const left = (await blockedFindings(repo, findJob(repo, job.id))).length;
   if (job.stage === "needs-human" && job.escalatedFrom === "review" && !left) {
-    await moveJob(repo, job.id, "review", { who: "person", reason: "review overruled by the person" });
+    await moveJob(repo, job.id, "review", { who: actor(), reason: "review overruled by the person" });
     const f = await (await import("./jobs.ts")).letThrough(repo, job.id);
     out(`${job.id}  ${want} overruled ("${words}"): ${"refused" in f ? `review runs again (${f.refused})` : f.line.replace(`${job.id}  `, "")}`);
     return 0;
@@ -689,13 +737,17 @@ export async function handBack(repo: string, ref: string, person: string | undef
     out(`${job.id}  not handed back: giving up on a job is the person's call. Ask them, then pass their own words: --person "<what they said>"`);
     return 1;
   }
+  if (!(await heard(repo, job.id, words))) {
+    out(`${job.id}  not handed back: --person "${words}" is nothing the person said (in Sous-chef's terminal or on the job). Ask them, and quote them`);
+    return 1;
+  }
   if (job.stage === "done" || job.stage === "rejected" || job.stage === "needs-info" || job.stage === "paused") {
     out(`${job.id}  is ${stateWords(job)}: ${job.stage === "done" || job.stage === "rejected" ? "nothing to hand back" : "it waits for the person already"}`);
     return 1;
   }
   if (job.stage !== "needs-human") {
     await clearControl(repo, job.id);
-    await moveJob(repo, job.id, "needs-human", { who: "person", reason: `handed back to you: "${words}"` });
+    await moveJob(repo, job.id, "needs-human", { who: actor(), reason: `handed back to you: "${words}"` });
     await endLane(job, out);
   }
   appendLedger(repo, {
@@ -724,6 +776,6 @@ export async function tellSousChef(repo: string, ref: string, text: string, out:
   }
   const m = await addMessage(jobDirOf(repo, job.id), { kind: "answer", text: t.text, stage: job.stage, to: SOUS_CHEF });
   const { sousChefStatus } = await import("../sous-chef/status.ts");
-  out(`${job.id}  ${m.id} sent to Sous-chef: ${sousChefStatus().running ? "it reads it now" : "it reads it when it starts (kitchen sous-chef)"}`);
+  out(`${job.id}  ${m.id} sent to Sous-chef: ${sousChefStatus().responding ? "it reads it now" : "it reads it when it starts (kitchen sous-chef)"}`);
   return 0;
 }

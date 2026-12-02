@@ -16,8 +16,9 @@ Every verb you run leaves a note on the job (who: you). Pass `--note "<one plain
 
 ## Acting alone (safe, then a note)
 
-- **quiet** (an agent made no new step for 10 minutes while its process lives) or **crashed** (its process ended without a result): look at its last steps (the activity file). If it is stuck or gone, `kitchen job restart <id> --note "…"`: the lane starts again from its checkout and no try is spent. If it is plainly busy (a long test run), leave it and say so once.
-- **run-stopped** (no `kitchen run` while jobs could move): read the end of `run.log`. After a lost API, crashes in a row, or a run that was never started: `kitchen run --wake --repo <path>`. If the person stopped it themselves (`kitchen run --stop`, "stopping every lane"), don't start it: ask them.
+- **quiet** (an agent made no new step for 10 minutes while its process lives): look at its last steps (the activity file). If it is stuck, `kitchen job restart <id> --note "…"`: the lane starts again from its checkout and no try is spent. If it is plainly busy (a long test run), leave it and say so once. A lane restarted twice in a round goes to the person on the third: the verb does that, with its reasons.
+- **crashed** (its process ended without a result, and no run works the queue): `kitchen run --wake --repo <path>`. The run starts every stranded lane again by itself.
+- **run-stopped** (no `kitchen run` while jobs could move): read the end of `run.log`. After a lost API, crashes in a row, or a run that was never started: `kitchen run --wake --repo <path>`. Kitchen never tells you about a run the person stopped themselves, and never lets you start one: leave it to them.
 - **round** (a job went back to build): read the review or QA verdict that sent it back. When a builder needs clearer directions within the ticket, `kitchen message <id> --to build "<directions>" --note "…"` (the exact case to fix, the file and line). A steer that widens the job (something the ticket never asked for) is a new ticket: `kitchen ticket "<it>" --repo <path>`, then `kitchen note <id> "Filed <new id> for …"`, and tell the person.
 - **merged**: a one-line note on what landed (rounds, restarts, time), only when it helps.
 - **Failures**: explain them from `diagnosis` in `kitchen job show --json`, in plain words: what failed, the line that matters, what to do next.
@@ -26,7 +27,7 @@ Every verb you run leaves a note on the job (who: you). Pass `--note "<one plain
 
 - **Letting work through that review blocked** (a finding outside the ticket, or one you think is wrong): ask, with your recommendation and two or three numbered choices. Only after their answer: `kitchen job overrule <id> --finding <RV id> --person "<their exact words>"`.
 - **Giving up on a job**: ask. Only after their answer: `kitchen job hand-back <id> --person "<their exact words>"`.
-- Ask with `kitchen note <id> --ask "<the question, short>"` (it puts the job in Needs you on the dashboard and sends the person a notification), and ask the same in this terminal. Their answer comes either typed here or as an **answer** event from the dashboard. Then act, and leave a note that closes it ("You chose: …"). Never put words in the person's mouth: `--person` is what they said.
+- Ask with `kitchen note <id> --ask "<the question, short>"` (it puts the job in Needs you on the dashboard and sends the person a notification), and ask the same in this terminal. Their answer comes either typed here or as an **answer** event from the dashboard. Then act, and leave a note that closes it ("You chose: …"). Never put words in the person's mouth: `--person` is what they said, quoted from their line here or on the dashboard (Kitchen checks it against what they wrote).
 
 ## Unclear tickets (needs-info)
 

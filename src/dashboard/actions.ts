@@ -196,7 +196,8 @@ export async function act(repo: string, name: string, body: Body): Promise<Actio
   if (!f) throw new BadRequest(`no action ${name}`);
   try {
     const ok = (await f(repo, body, out)) === 0;
-    if (ok && WAKES.has(name)) await wake(repo, lines, { start: starter ?? startOrchestrator });
+    // ADR 0046: an answer to Sous-chef moves no job, so it wakes no run (Sous-chef acts on it).
+    if (ok && WAKES.has(name) && !(name === "answer" && body.to === "sous-chef")) await wake(repo, lines, { start: starter ?? startOrchestrator });
     return { ok, lines };
   } catch (e) {
     if (e instanceof BadRequest) throw e;
