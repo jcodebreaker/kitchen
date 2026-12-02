@@ -9,7 +9,7 @@ import { loadConfig } from "../config.ts";
 import { intakeMapSection } from "../verify/brief.ts";
 import { mapOf } from "../verify/where.ts";
 import { clarificationsSection, readRounds } from "./clarify.ts";
-import { type Criterion, claimOf, intakeFile, readIntake } from "./lanes.ts";
+import { type Criterion, claimOf, intakeFile, readIntake } from "./intake.ts";
 import type { Job, RefineReason } from "./machine.ts";
 import { stagingTip } from "./staging.ts";
 import { findJob, jobDirOf, numOf, writeAtomic } from "./store.ts";

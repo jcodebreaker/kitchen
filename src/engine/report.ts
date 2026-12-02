@@ -9,10 +9,12 @@ import { findingProposal } from "../inbox/findings.ts";
 import { readMapChanges } from "../verify/admit.ts";
 import { checkLines, type FeatureLines, featureLines, testedLine, versionsLine } from "./checked.ts";
 import { failureOf } from "./diagnose.ts";
-import { criteriaOf, leftOutOf, qaDir, readMeta, readQa, readReview, regressDir, reviewChecks } from "./lanes.ts";
+import { criteriaOf, leftOutOf } from "./intake.ts";
 import { isCheck, type Job, prOpen, TICKET_ONLY } from "./machine.ts";
 import { readMessages } from "./messages.ts";
+import { readReview, reviewChecks } from "./review.ts";
 import { findJob, jobDirOf, numOf, writeAtomic } from "./store.ts";
+import { qaDir, readMeta, readQa, regressDir } from "./verdicts.ts";
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] as string);
 const MAX_TEXT = 6000;

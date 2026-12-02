@@ -10,7 +10,7 @@
 // Both are capped: a long queue never crowds out the brief.
 import fs from "node:fs";
 import path from "node:path";
-import { claimOf, criteriaOf, leftOutOf } from "./lanes.ts";
+import { claimOf, criteriaOf, leftOutOf } from "./intake.ts";
 import type { Job } from "./machine.ts";
 import { jobDirOf } from "./store.ts";
 import { fence } from "./text.ts";

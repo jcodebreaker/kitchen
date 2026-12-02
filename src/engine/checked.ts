@@ -10,9 +10,9 @@ import type { CheckSpec, Config } from "../config.ts";
 import { detectSources } from "../init/detect-checks.ts";
 import { codeMatches, isVerifyPath, touchedFeatures } from "../verify/map.ts";
 import { mapIn } from "../verify/where.ts";
-import { regressDir } from "./lanes.ts";
 import { isCheck, type Job } from "./machine.ts";
 import { checksFile, jobDirOf, roundDir } from "./store.ts";
+import { regressDir } from "./verdicts.ts";
 
 const LANE_WORD: Record<string, string> = { intake: "intake", builder: "build", qa: "QA", reviewer: "review" };
 const short = (sha: string) => sha.slice(0, 7);

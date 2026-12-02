@@ -8,6 +8,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { abortMerge, branchExists, commitArgs, git, unmergedFiles } from "./git.ts";
+import { list } from "./intake.ts";
 import { matchPath } from "./lanes.ts";
 import { JOIN_LIMIT, type Job, streamId } from "./machine.ts";
 import { dropTrial } from "./staging.ts";
@@ -21,11 +22,6 @@ export const STREAMS_MIN = 2;
 export const STREAMS_MAX = 5;
 
 const header = (text: string, k: string) => new RegExp(`^(?:[-*][ \\t]+)?${k}:[ \\t]*(.*)$`, "mi").exec(text)?.[1].trim() ?? "";
-const list = (v: string) =>
-  v
-    .split(/[,\s]+/)
-    .map((x) => x.replace(/^[`'"]+|[`'".;]+$/g, ""))
-    .filter((x) => x && !/^(none|-|n\/a)$/i.test(x));
 
 const GLOB = /[*?[]/;
 const norm = (f: string) => f.replace(/^\.\//, "").replace(/\/+$/, "");
