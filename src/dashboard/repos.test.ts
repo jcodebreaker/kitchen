@@ -7,7 +7,9 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, test } from "vitest";
 import * as control from "../engine/control.ts";
-import { findJob, jobDirOf } from "../engine/store.ts";
+import { BY_YOU, BY_YOU_STOPPED } from "../engine/machine.ts";
+import { addNote } from "../engine/notes.ts";
+import { findJob, jobDirOf, kitchenDir } from "../engine/store.ts";
 import { addRepo, forgetRepo, kitchenHome, readRepos } from "./repos.ts";
 import { dashboardServer, serveDashboard } from "./server.ts";
 
@@ -120,5 +122,38 @@ test("a second kitchen dashboard: a Kitchen dashboard on the port gets the repo 
     );
   } finally {
     other.close();
+  }
+});
+
+test("the switcher's counts are the page's own (Needs you, Running, jobs), and reading them starts no PR sync", async () => {
+  const kb = readRepos(file).repos[1].key;
+  const edit = (id: string, o: object) => {
+    const f = path.join(jobDirOf(b, findJob(b, id).id), "job.json");
+    fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(fs.readFileSync(f, "utf8")), ...o }));
+  };
+  for (const t of ["PR open", "Stopped", "Paused", "Asked", "Removed"]) await control.ticket(b, t, () => {});
+  edit("2", { stage: "ready", pr: { number: 7, url: "https://github.com/o/r/pull/7", state: "open" } });
+  edit("3", { stage: "paused", pausedFrom: "build", pausedReason: BY_YOU_STOPPED });
+  edit("4", { stage: "paused", pausedFrom: "build", pausedReason: BY_YOU });
+  await addNote(jobDirOf(b, findJob(b, "5").id), { who: "sous-chef", what: "Which page?", ask: true });
+  edit("6", { archived: { at: new Date().toISOString() } });
+  // A PR sync would ask GitHub: here a gh that isn't there, so nothing real runs either way.
+  const gh = process.env.KITCHEN_GH_BIN;
+  process.env.KITCHEN_GH_BIN = path.join(root, "no-gh");
+  try {
+    const list = (await (await fetch(`${base}/repos.json`)).json()) as { repos: { key: string; you: number; running: number; jobs: number }[] };
+    assert.ok(!fs.existsSync(path.join(kitchenDir(b), "pr-sync.json")), "the switcher started a PR sync");
+    for (const e of list.repos) {
+      const d = (await (await fetch(`${base}/r/${e.key}/data.json`)).json()) as { jobs: { state: string; pausedBy: string | null }[] };
+      const n = (st: string) => d.jobs.filter((j) => j.state === st && j.pausedBy !== "stop").length;
+      assert.deepEqual([e.you, e.running, e.jobs], [n("you"), n("run"), d.jobs.length], e.key);
+    }
+    assert.deepEqual(
+      list.repos.filter((e) => e.key === kb).map((e) => [e.you, e.running, e.jobs]),
+      [[2, 1, 5]],
+    );
+  } finally {
+    if (gh === undefined) delete process.env.KITCHEN_GH_BIN;
+    else process.env.KITCHEN_GH_BIN = gh;
   }
 });

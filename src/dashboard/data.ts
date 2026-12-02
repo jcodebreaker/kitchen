@@ -367,6 +367,18 @@ async function cardOf(c: Ctx, j: Job): Promise<JobCard> {
   };
 }
 
+/**
+ * The switcher's line for a repo (/repos.json): its Needs you, Running and job counts, as the page counts snapshot's
+ * cards, read from job.json and Sous-chef's notes only (no cards built, no PR sync).
+ */
+export function repoCounts(repo: string): { you: number; running: number; jobs: number } {
+  // The cards snapshot makes: not corrupt, not a work stream, not removed.
+  const jobs = scanJobs(repo).flatMap((e) => (e.job && JOB_ID.test(e.job.id) && !e.job.stream && !e.job.archived ? [e.job] : []));
+  // A card's state and pausedBy (cardOf): Sous-chef's open question puts it in Needs you; a stopped job counts in neither.
+  const states = jobs.flatMap((j) => (pausedByYou(j) && j.pausedReason === BY_YOU_STOPPED ? [] : [askOf(jobDirOf(repo, j.id)) ? "you" : stateOf(j)]));
+  return { you: states.filter((x) => x === "you").length, running: states.filter((x) => x === "run").length, jobs: jobs.length };
+}
+
 export async function snapshot(repo: string, now = Date.now()): Promise<Snapshot> {
   // ADR 0026 §4: what became of the open PRs, at most once a minute; in the background (a moved target re-runs the
   // merge check), so this snapshot never waits for it: the next poll shows the result.
