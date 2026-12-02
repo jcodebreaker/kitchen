@@ -318,8 +318,9 @@ export async function remove(repo: string, ref: string, out: Out, o: { withJob?:
     j.running = null;
     j.archived = { at: now, by: "person" };
   };
-  // ADR 0047: a work stream is done without being merged: its worktree goes like any unmerged job's.
-  const merged = job.stage === "done" && !job.stream;
+  // Only a job that really merged stays: a work stream (ADR 0047), a check or a job verified and not merged (ADR 0028)
+  // is done without being merged, and its worktree goes like any unmerged job's.
+  const merged = !!job.merged;
   if (job.stage === "done" || job.stage === "rejected")
     await updateJob(repo, job.id, (j) => {
       archive(j);

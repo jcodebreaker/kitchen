@@ -554,6 +554,33 @@ test("(h) KEEP: no ends Done, verified and not merged, its branch kept; promote 
   assert.equal(await control.promote(r, id, quiet), 1, "promote only once");
 });
 
+test("(h) kitchen remove on a job verified and not merged: never said merged, its worktree goes, the branch stays", async () => {
+  const r = await repo();
+  const { id } = await intake(r, "a one-off harness", "DECISION: ACCEPT\nKIND: chore\nKEEP: no\nRISK: low\n\n- C1 (cmd): it runs\n");
+  const b = await open(r, id, "build");
+  fs.writeFileSync(path.join(b.cwd, "harness.sh"), "echo ok\n");
+  g(b.cwd, "add", "-A");
+  g(b.cwd, "commit", "-qm", "harness");
+  await fin(r, id);
+  await open(r, id, "qa");
+  const d = qaDir(jobDirOf(r, id), 1);
+  fs.writeFileSync(path.join(d, "c1.txt"), "ok\n");
+  fs.writeFileSync(
+    path.join(d, "verdict.json"),
+    JSON.stringify({ verdict: "PASS", criteria: [{ id: "C1", result: "PASS", evidence: ["c1.txt"], note: "ok" }] }),
+  );
+  assert.match((await fin(r, id)).line, /Verified · not merged/);
+  const j = findJob(r, id);
+  assert.ok(fs.existsSync(j.worktree));
+  const said: string[] = [];
+  assert.equal(await control.remove(r, id, (l) => said.push(l)), 0);
+  assert.doesNotMatch(said[0], /merged/);
+  assert.match(said[0], /removed, its worktree removed; kitchen restore/);
+  assert.ok(!fs.existsSync(j.worktree), "the worktree is gone");
+  assert.ok(g(r, "branch", "--list", j.branch), "the branch stays");
+  assert.deepEqual([findJob(r, id).stage, !!findJob(r, id).archived], ["done", true]);
+});
+
 test("(i) promote with staging.merge: pr opens a PR (stand-in gh), Kitchen never merges", async () => {
   const r = await repo("forge: { kind: github, repo: o/r }\nstaging: { merge: pr }\n", { origin: true });
   const dir = path.join(root, "gh-i");
