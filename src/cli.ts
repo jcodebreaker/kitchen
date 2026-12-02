@@ -10,6 +10,9 @@ import { dashboardVerb, initVerb, jobVerb, modelsVerb, qaVerb, verifyVerb } from
 import * as control from "./engine/control.ts";
 
 async function main(argv: string[]): Promise<number> {
+  // ADR 0046: inside Sous-chef's Codex sandbox, a verb runs in its host, outside the sandbox (sous-chef/broker.ts).
+  const broker = process.env.KITCHEN_SOUS_CHEF_BROKER;
+  if (broker) return (await import("./sous-chef/broker.ts")).forward(broker, argv);
   const [name, ...rest] = argv;
   const out = (l: string) => console.log(l);
   if (name === undefined || name === "help" || name === "--help" || name === "-h") {
@@ -181,7 +184,9 @@ async function main(argv: string[]): Promise<number> {
     case "sous-chef": {
       const host = await import("./sous-chef/host.ts");
       if (f.flags.has("--status")) return host.status(out);
-      return host.sousChef({ model: v("model"), cli: import.meta.filename }, out);
+      const tool = v("tool") ?? "claude";
+      if (tool !== "claude" && tool !== "codex") throw new Error(`kitchen sous-chef --tool takes claude or codex, not ${tool}`);
+      return host.sousChef({ model: v("model"), tool, cli: import.meta.filename }, out);
     }
     case "pause":
       return control.pause(repo, need(0, "<id>"), out);
