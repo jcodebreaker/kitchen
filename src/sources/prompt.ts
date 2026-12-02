@@ -21,24 +21,9 @@ export class PromptSource implements TicketSource {
     return { ref: { source: "prompt", id: randomUUID() }, title: titleOf(text), body: text };
   }
 
-  async poll(): Promise<IncomingTicket[]> {
-    return [];
-  }
-
   async ask(job: Job, o: { key: string; text: string }) {
     const f = path.join(jobDirOf(this.repo, job.id), "question.md");
     writeAtomic(f, `<!-- ${o.key} -->\n${o.text.trim()}\n`);
-  }
-
-  async replies(job: Job): Promise<string[]> {
-    const d = path.join(jobDirOf(this.repo, job.id), "replies");
-    if (!fs.existsSync(d)) return [];
-    const since = job.updatedAt.replace(/[:.]/g, "-"); // the job entered needs-info then
-    return fs
-      .readdirSync(d)
-      .filter((f) => f.endsWith(".md") && f > since)
-      .sort()
-      .map((f) => fs.readFileSync(path.join(d, f), "utf8"));
   }
 
   /** `kitchen feedback` on a needs-info job: store the operator's answer. */
