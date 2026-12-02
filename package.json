@@ -30,6 +30,7 @@
     "skills/",
     "hooks/*.py",
     "dashboard/dashboard.html",
+    "dashboard/fonts/",
     "slack-app-manifest.json",
     "README.md",
     "LICENSE",
