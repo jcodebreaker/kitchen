@@ -234,6 +234,6 @@ export async function init(o: InitOpts, out: (l: string) => void): Promise<numbe
   const toStaging = cfg.forge.kind === "github" ? `git push origin HEAD:${cfg.staging.branch}` : `git branch -f ${cfg.staging.branch}`;
   out(`Next: commit kitchen.yaml, .gitignore, .claude/settings.json and the skill and hook folders${local ? "" : " (the verify skill too)"}`);
   out(`      then bring ${cfg.staging.branch} up to that commit: ${toStaging}  (jobs start from ${cfg.staging.branch})`);
-  out('      then kitchen ticket "<what you want>": it starts kitchen run (or /kitchen run in Claude Code)');
+  out('      then kitchen ticket "<what you want>": it starts kitchen run (kitchen sous-chef keeps it going)');
   return 0;
 }

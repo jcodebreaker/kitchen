@@ -102,7 +102,7 @@ export async function run(
   // Inside a session Kitchen started (it sets KITCHEN_ORCHESTRATOR), a second run would find itself "already running".
   if (process.env.KITCHEN_ORCHESTRATOR) {
     out(
-      "kitchen run: this session was started by Kitchen. Don't start another run: a lane agent does its brief; an orchestrator session works the queue with `kitchen job next --json --restart-stranded` (the /kitchen skill, Running the queue).",
+      "kitchen run: this session was started by Kitchen. Don't start another run: a lane agent does its brief. Sous-chef wakes a stopped run with `kitchen run --wake`.",
     );
     return 2;
   }

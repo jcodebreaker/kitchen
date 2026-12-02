@@ -11,7 +11,9 @@ import { loadConfig } from "../config.ts";
 import { checkingOf, critOf, snapshot, waitingOf } from "../dashboard/data.ts";
 import { listItems } from "../inbox/store.ts";
 import { readLedger } from "../ledger/append.ts";
+import { processStart } from "../lock.ts";
 import { appDown, appUp } from "../qa/app.ts";
+import { runFile } from "../run/orchestrator.ts";
 import * as control from "./control.ts";
 import { finish, mergeHeld, next, start } from "./jobs.ts";
 import { intakeFile, qaDir, reviewFile } from "./lanes.ts";
@@ -751,7 +753,8 @@ test("ADR 0029 §3: the dashboard says what a waiting job waits for: the jobs us
   const d = await toBuild(r, "four", INTAKE().replace("FILES: app.txt", "FILES: app.txt\nAFTER: 001"));
   const card = async (id: string) => (await snapshot(r)).jobs.find((j) => j.id === id)?.waiting;
   assert.equal(await card(c), "Waiting for the orchestrator (kitchen run)");
-  await next(r);
+  // A kitchen run works the queue (ADR 0046 §10: only a run counts; in-session orchestrators are retired).
+  fs.writeFileSync(runFile(r), JSON.stringify({ pid: process.pid, start: processStart(process.pid), at: new Date().toISOString(), log: "", command: [] }));
   await open(r, a, "build");
   await open(r, b, "build");
   assert.equal(await card(c), "Waiting for a free lane · 001 and 002 are using both (parallel: 2)");

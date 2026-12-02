@@ -410,7 +410,7 @@ export async function run(repo: string, ids: string[]): Promise<{ proposal: stri
     const ps = ids.map((id) => getProposal(repo, id));
     for (const p of ps) {
       need(p.state === "open", `${p.id} is ${p.state === "run" ? `a job already (${p.job})` : p.state}: only a proposed ticket runs`);
-      need(p.verdict === "propose", `${p.id} is unclear: refine it with the person first (/kitchen refine)`);
+      need(p.verdict === "propose", `${p.id} is unclear: refine it with the person first (ask Sous-chef: refine ${p.id})`);
     }
     const order = [...new Map(ps.map((p) => [p.id, p])).values()].sort(
       (a, b) => (a.prio ?? "P9").localeCompare(b.prio ?? "P9") || Number(a.id.slice(1)) - Number(b.id.slice(1)),

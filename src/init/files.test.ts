@@ -11,7 +11,7 @@ test("kitchen run brings an older Kitchen's skill copy up to date, and leaves a 
   fs.mkdirSync(path.dirname(claude), { recursive: true });
   fs.writeFileSync(claude, "| start, run | `kitchen run --detach` |\n"); // the pre-ADR-0016 skill sent the session to start another
   assert.deepEqual(refreshSkill(repo).sort(), [".agents/skills/kitchen/SKILL.md", ".claude/skills/kitchen/SKILL.md"]);
-  assert.match(fs.readFileSync(claude, "utf8"), /Running the queue/);
+  assert.match(fs.readFileSync(claude, "utf8"), /kitchen sous-chef/);
   assert.deepEqual(refreshSkill(repo), []);
   fs.rmSync(repo, { recursive: true, force: true });
 });

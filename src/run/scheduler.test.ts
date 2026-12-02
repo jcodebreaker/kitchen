@@ -11,9 +11,8 @@ import { loadConfig, parseConfig } from "../config.ts";
 import { finishing } from "../dashboard/data.ts";
 import * as control from "../engine/control.ts";
 import { git, gitArgv, worktreeEnv } from "../engine/git.ts";
-import { beat, finish, laneBusy, next, readHeartbeat, start, worktreeConfigOf, worktreeTampered } from "../engine/jobs.ts";
+import { finish, next, start, worktreeConfigOf, worktreeTampered } from "../engine/jobs.ts";
 import { intakeFile, laneWords, qaDir } from "../engine/lanes.ts";
-import type { Job } from "../engine/machine.ts";
 import { catchUpWithTarget, ensureStaging } from "../engine/staging.ts";
 import { findJob, jobDirOf, listJobs, roundDir, updateJob } from "../engine/store.ts";
 import { readLedger } from "../ledger/append.ts";
@@ -538,23 +537,6 @@ test("a repo hook run by Kitchen's git in a worktree reaches another repo with i
   assert.equal(fs.readFileSync(said, "utf8").trim(), "the other repo's commit");
 });
 
-test("a lane opened without a session is busy while its activity stream grows, however long the wave", () => {
-  const r = path.join(root, "busy");
-  fs.mkdirSync(path.join(r, ".kitchen", "jobs", "001-x", "activity"), { recursive: true });
-  const stream = path.join(r, ".kitchen", "jobs", "001-x", "activity", "m0-intake-1.jsonl");
-  fs.writeFileSync(stream, "");
-  const old = new Date(Date.now() - 60 * 60_000);
-  const j = { id: "001-x", running: { lane: "intake", at: old.toISOString(), key: "k", stream: "activity/m0-intake-1.jsonl" } } as unknown as Job;
-  assert.ok(laneBusy(r, j), "its hook wrote a moment ago");
-  fs.utimesSync(stream, old, old);
-  assert.ok(!laneBusy(r, j), "quiet for an hour: stranded");
-  // Its orchestrator planned, opened or finished something lately (a long tool call, say): still busy.
-  beat(r);
-  assert.ok(laneBusy(r, j));
-  beat(r, { by: "run" });
-  assert.ok(!laneBusy(r, j), "kitchen run's own beats don't count");
-});
-
 test("a lane kitchen run opened is claimed before its session starts: an in-session restart leaves it while the run lives", async () => {
   const r = await repo(["one change"]);
   const [id] = listJobs(r).map((j) => j.id);
@@ -789,19 +771,20 @@ test("two runs started together: one works the queue, the other says it is alrea
   assert.ok(!fs.existsSync(path.join(r, ".kitchen", "run.lock")), "the lock goes with the run");
 });
 
-test("a lane an in-session orchestrator opened (no session) is left alone while it was seen lately", { timeout: 60_000 }, async () => {
+test("ADR 0046 §10: a lane opened by hand (no session of Kitchen's) is stranded: the run starts it again", { timeout: 60_000 }, async () => {
   const r = await repo(["one change"]);
   const [id] = listJobs(r).map((j) => j.id);
-  await next(r); // the in-session orchestrator's wave: its heartbeat
   const s = await start(r, id, "intake");
   assert.ok("key" in s);
   const run = kitchenRun(r);
-  // The run planned its first wave (its own heartbeat) and left the lane alone.
-  await waitFor(() => readHeartbeat(r)?.by === "run", "the run's first plan");
+  await waitFor(() => run.lines.some((l) => /intake agent started/.test(l)), "the restarted intake");
   execFileSync(process.execPath, [CLI, "run", "--stop", "--repo", r], { env: env(), encoding: "utf8" });
   await run.done;
-  assert.ok(!run.lines.some((l) => /agent started|restart/.test(l)), run.lines.join("\n"));
-  assert.equal(findJob(r, id).running?.key, s.key);
+  assert.ok(
+    run.lines.some((l) => new RegExp(`${id} intake \\(restart\\)`).test(l)),
+    run.lines.join("\n"),
+  );
+  assert.notEqual(findJob(r, id).running?.key, s.key);
 });
 
 test("--max-usd is the run's: each lane holds its share of what is left over the free slots", { timeout: 60_000 }, async () => {
