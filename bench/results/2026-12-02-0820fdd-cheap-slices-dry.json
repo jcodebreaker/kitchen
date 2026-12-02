@@ -1,0 +1,397 @@
+{
+  "date": "2026-12-02",
+  "mode": "dry",
+  "kitchen": "0820fdd",
+  "preset": "cheap",
+  "arm": "slices",
+  "models": {
+    "intake": "haiku",
+    "build": "sonnet",
+    "qa": "haiku",
+    "review": "haiku",
+    "regress": "haiku"
+  },
+  "fixture": "e-library",
+  "maxUsd": 10,
+  "summary": {
+    "tickets": 3,
+    "oraclePass": 3,
+    "merged": 3,
+    "needsYou": 0,
+    "rounds": 7,
+    "catchUps": 3,
+    "wallSecs": 15,
+    "runSecs": 11,
+    "usd": 0,
+    "runExit": 0,
+    "timedOut": false,
+    "vacuousOracles": []
+  },
+  "tickets": [
+    {
+      "key": "reservations",
+      "kind": "feature",
+      "job": "001-add-lib-reservations-js-who-may-reserve",
+      "slices": [
+        "001-add-lib-reservations-js-who-may-reserve",
+        "002-make-checkborrow-in-lib-loans-js-hold-a",
+        "003-add-the-reservation-routes-to-server-js"
+      ],
+      "expect": "merged (as work streams, one builder, or every slice, by arm)",
+      "oracle": "PASS",
+      "note": "",
+      "baseline": "FAIL",
+      "stage": "done",
+      "merged": true,
+      "rounds": 3,
+      "catchUps": 2,
+      "lanes": [
+        "intake",
+        "build",
+        "qa",
+        "review"
+      ],
+      "usd": 0,
+      "streams": 0,
+      "joinLanes": 0,
+      "secs": 12,
+      "buildSecs": 7,
+      "laneSecs": {
+        "intake": 0,
+        "build": 4,
+        "qa": 0,
+        "review": 4
+      }
+    },
+    {
+      "key": "reports",
+      "kind": "feature",
+      "job": "004-add-lib-reports-js-the-summary-the-most",
+      "slices": [
+        "004-add-lib-reports-js-the-summary-the-most",
+        "005-add-get-reports-summary-reports-popular"
+      ],
+      "expect": "merged (as work streams, one builder, or every slice, by arm)",
+      "oracle": "PASS",
+      "note": "",
+      "baseline": "FAIL",
+      "stage": "done",
+      "merged": true,
+      "rounds": 2,
+      "catchUps": 0,
+      "lanes": [
+        "intake",
+        "build",
+        "qa",
+        "review"
+      ],
+      "usd": 0,
+      "streams": 0,
+      "joinLanes": 0,
+      "secs": 6,
+      "buildSecs": 3,
+      "laneSecs": {
+        "intake": 0,
+        "build": 1,
+        "qa": 0,
+        "review": 2
+      }
+    },
+    {
+      "key": "fines",
+      "kind": "feature",
+      "job": "006-add-lib-fines-js-each-member-s-fines-the",
+      "slices": [
+        "006-add-lib-fines-js-each-member-s-fines-the",
+        "007-add-get-members-me-fines-and-post-fines"
+      ],
+      "expect": "merged (as work streams, one builder, or every slice, by arm)",
+      "oracle": "PASS",
+      "note": "",
+      "baseline": "FAIL",
+      "stage": "done",
+      "merged": true,
+      "rounds": 2,
+      "catchUps": 1,
+      "lanes": [
+        "intake",
+        "build",
+        "qa",
+        "review"
+      ],
+      "usd": 0,
+      "streams": 0,
+      "joinLanes": 0,
+      "secs": 8,
+      "buildSecs": 4,
+      "laneSecs": {
+        "intake": 0,
+        "build": 2,
+        "qa": 0,
+        "review": 3
+      }
+    }
+  ],
+  "lanes": [
+    {
+      "lane": "intake",
+      "model": "haiku",
+      "usd": 0,
+      "secs": 0,
+      "job": "001-add-lib-reservations-js-who-may-reserve"
+    },
+    {
+      "lane": "intake",
+      "model": "haiku",
+      "usd": 0,
+      "secs": 0,
+      "job": "002-make-checkborrow-in-lib-loans-js-hold-a"
+    },
+    {
+      "lane": "intake",
+      "model": "haiku",
+      "usd": 0,
+      "secs": 0,
+      "job": "003-add-the-reservation-routes-to-server-js"
+    },
+    {
+      "lane": "intake",
+      "model": "haiku",
+      "usd": 0,
+      "secs": 0,
+      "job": "004-add-lib-reports-js-the-summary-the-most"
+    },
+    {
+      "lane": "intake",
+      "model": "haiku",
+      "usd": 0,
+      "secs": 0,
+      "job": "005-add-get-reports-summary-reports-popular"
+    },
+    {
+      "lane": "intake",
+      "model": "haiku",
+      "usd": 0,
+      "secs": 0,
+      "job": "006-add-lib-fines-js-each-member-s-fines-the"
+    },
+    {
+      "lane": "intake",
+      "model": "haiku",
+      "usd": 0,
+      "secs": 0,
+      "job": "007-add-get-members-me-fines-and-post-fines"
+    },
+    {
+      "lane": "build",
+      "model": "sonnet",
+      "usd": 0,
+      "secs": 1,
+      "job": "001-add-lib-reservations-js-who-may-reserve"
+    },
+    {
+      "lane": "build",
+      "model": "sonnet",
+      "usd": 0,
+      "secs": 1,
+      "job": "004-add-lib-reports-js-the-summary-the-most"
+    },
+    {
+      "lane": "build",
+      "model": "sonnet",
+      "usd": 0,
+      "secs": 1,
+      "job": "006-add-lib-fines-js-each-member-s-fines-the"
+    },
+    {
+      "lane": "qa",
+      "model": "haiku",
+      "usd": 0,
+      "secs": 0,
+      "job": "001-add-lib-reservations-js-who-may-reserve"
+    },
+    {
+      "lane": "review",
+      "model": "haiku",
+      "usd": 0,
+      "secs": 1,
+      "job": "001-add-lib-reservations-js-who-may-reserve"
+    },
+    {
+      "lane": "qa",
+      "model": "haiku",
+      "usd": 0,
+      "secs": 0,
+      "job": "004-add-lib-reports-js-the-summary-the-most"
+    },
+    {
+      "lane": "qa",
+      "model": "haiku",
+      "usd": 0,
+      "secs": 0,
+      "job": "006-add-lib-fines-js-each-member-s-fines-the"
+    },
+    {
+      "lane": "review",
+      "model": "haiku",
+      "usd": 0,
+      "secs": 1,
+      "job": "004-add-lib-reports-js-the-summary-the-most"
+    },
+    {
+      "lane": "review",
+      "model": "haiku",
+      "usd": 0,
+      "secs": 1,
+      "job": "006-add-lib-fines-js-each-member-s-fines-the"
+    },
+    {
+      "lane": "build",
+      "model": "sonnet",
+      "usd": 0,
+      "secs": 0,
+      "job": "002-make-checkborrow-in-lib-loans-js-hold-a"
+    },
+    {
+      "lane": "build",
+      "model": "sonnet",
+      "usd": 0,
+      "secs": 0,
+      "job": "005-add-get-reports-summary-reports-popular"
+    },
+    {
+      "lane": "qa",
+      "model": "haiku",
+      "usd": 0,
+      "secs": 0,
+      "job": "002-make-checkborrow-in-lib-loans-js-hold-a"
+    },
+    {
+      "lane": "build",
+      "model": "sonnet",
+      "usd": 0,
+      "secs": 1,
+      "job": "007-add-get-members-me-fines-and-post-fines"
+    },
+    {
+      "lane": "review",
+      "model": "haiku",
+      "usd": 0,
+      "secs": 1,
+      "job": "002-make-checkborrow-in-lib-loans-js-hold-a"
+    },
+    {
+      "lane": "qa",
+      "model": "haiku",
+      "usd": 0,
+      "secs": 0,
+      "job": "005-add-get-reports-summary-reports-popular"
+    },
+    {
+      "lane": "review",
+      "model": "haiku",
+      "usd": 0,
+      "secs": 1,
+      "job": "005-add-get-reports-summary-reports-popular"
+    },
+    {
+      "lane": "qa",
+      "model": "haiku",
+      "usd": 0,
+      "secs": 0,
+      "job": "007-add-get-members-me-fines-and-post-fines"
+    },
+    {
+      "lane": "review",
+      "model": "haiku",
+      "usd": 0,
+      "secs": 1,
+      "job": "007-add-get-members-me-fines-and-post-fines"
+    },
+    {
+      "lane": "build",
+      "model": "sonnet",
+      "usd": 0,
+      "secs": 1,
+      "job": "003-add-the-reservation-routes-to-server-js"
+    },
+    {
+      "lane": "qa",
+      "model": "haiku",
+      "usd": 0,
+      "secs": 0,
+      "job": "003-add-the-reservation-routes-to-server-js"
+    },
+    {
+      "lane": "build",
+      "model": "sonnet",
+      "usd": 0,
+      "secs": 0,
+      "job": "007-add-get-members-me-fines-and-post-fines"
+    },
+    {
+      "lane": "review",
+      "model": "haiku",
+      "usd": 0,
+      "secs": 0,
+      "job": "003-add-the-reservation-routes-to-server-js"
+    },
+    {
+      "lane": "qa",
+      "model": "haiku",
+      "usd": 0,
+      "secs": 0,
+      "job": "007-add-get-members-me-fines-and-post-fines"
+    },
+    {
+      "lane": "review",
+      "model": "haiku",
+      "usd": 0,
+      "secs": 1,
+      "job": "007-add-get-members-me-fines-and-post-fines"
+    },
+    {
+      "lane": "build",
+      "model": "sonnet",
+      "usd": 0,
+      "secs": 1,
+      "job": "003-add-the-reservation-routes-to-server-js"
+    },
+    {
+      "lane": "qa",
+      "model": "haiku",
+      "usd": 0,
+      "secs": 0,
+      "job": "003-add-the-reservation-routes-to-server-js"
+    },
+    {
+      "lane": "review",
+      "model": "haiku",
+      "usd": 0,
+      "secs": 1,
+      "job": "003-add-the-reservation-routes-to-server-js"
+    },
+    {
+      "lane": "build",
+      "model": "sonnet",
+      "usd": 0,
+      "secs": 1,
+      "job": "003-add-the-reservation-routes-to-server-js"
+    },
+    {
+      "lane": "qa",
+      "model": "haiku",
+      "usd": 0,
+      "secs": 0,
+      "job": "003-add-the-reservation-routes-to-server-js"
+    },
+    {
+      "lane": "review",
+      "model": "haiku",
+      "usd": 0,
+      "secs": 1,
+      "job": "003-add-the-reservation-routes-to-server-js"
+    }
+  ],
+  "run": "kitchen-bench-cheap-slices-dry-1772WL"
+}

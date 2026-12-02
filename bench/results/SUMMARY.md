@@ -24,3 +24,6 @@ One row per run of `npm run bench` (bench/README.md says what each column means)
 | 2026-12-02 | dry | 755831f | cheap | 3/3 | 3 | 0 | 3 | 0m 14s | $0.00 | reservations ok, reports ok, fines ok | 2026-12-02-755831f-cheap-dry.json |
 | 2026-12-02 | dry | 755831f | cheap-one | 3/3 | 3 | 0 | 3 | 0m 10s | $0.00 | reservations ok, reports ok, fines ok | 2026-12-02-755831f-cheap-one-dry.json |
 | 2026-12-02 | dry | 755831f | cheap-slices | 3/3 | 3 | 0 | 7 | 0m 13s | $0.00 | reservations ok, reports ok, fines ok | 2026-12-02-755831f-cheap-slices-dry.json |
+| 2026-12-02 | dry | 0820fdd | cheap | 3/3 | 3 | 0 | 3 | 0m 11s | $0.00 | reservations ok, reports ok, fines ok | 2026-12-02-0820fdd-cheap-dry.json |
+| 2026-12-02 | dry | 0820fdd | cheap-one | 3/3 | 3 | 0 | 3 | 0m 10s | $0.00 | reservations ok, reports ok, fines ok | 2026-12-02-0820fdd-cheap-one-dry.json |
+| 2026-12-02 | dry | 0820fdd | cheap-slices | 3/3 | 3 | 0 | 7 | 0m 15s | $0.00 | reservations ok, reports ok, fines ok | 2026-12-02-0820fdd-cheap-slices-dry.json |
