@@ -204,13 +204,17 @@ export function codexCleanArgs(c: CodexSetup): string[] {
  *   (`envNames`): it runs after `set` (protocol/src/shell_environment.rs), so a `set = { GH_TOKEN = … }` can't put a
  *   token back that Kitchen took out, while `set` can't be cleared (a table merges). `inherit = "all"`, no `exclude`,
  *   Codex's default `ignore_default_excludes = true` and no login-shell profile: Kitchen's env, as it is.
- * - every profile's subagent features off (#46): a profile's `features` win over the root's.
+ * - every profile's subagent features off (#46): a profile's `features` win over the root's. `features`: more
+ *   features each profile holds as given (Sous-chef's session, ADR 0046).
  */
-export function codexPins(c: CodexSetup, o: { network: boolean; envNames: string[] }): string[] {
+export function codexPins(c: CodexSetup, o: { network: boolean; envNames: string[]; features?: Record<string, boolean> }): string[] {
   const valid = o.envNames.filter((n) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(n)).sort();
   // An empty include_only means everything: never that.
   const names = valid.length ? valid : ["PATH"];
-  const off = `{features={${NO_SUBAGENT_FEATURES.map((f) => `${f}=false`).join(",")}}}`;
+  const pinned = { ...Object.fromEntries(NO_SUBAGENT_FEATURES.map((f) => [f, false])), ...o.features };
+  const off = `{features={${Object.entries(pinned)
+    .map(([f, on]) => `${f}=${on}`)
+    .join(",")}}}`;
   return [
     "-c",
     "sandbox_workspace_write.writable_roots=[]",

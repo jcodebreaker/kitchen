@@ -40,13 +40,15 @@ export function readSaid(): Said[] {
 export type Spend = { day: string; today: number; total: number };
 /**
  * `lastTurn`: its session's last turn; `waiting`: since when something handed to it waits for a turn; `lastOutput`: the
- * session's last line of output (a long turn still streams).
+ * session's last line of output (a long turn still streams). `tokens`: a Codex session's spend (Codex reports tokens,
+ * not dollars: ADR 0030 §6), counted the same way.
  */
 export type Beat = Owner & {
   at: string;
   model: string;
   repos: number;
   spend: Spend;
+  tokens?: Spend;
   session?: string;
   lastTurn?: string;
   waiting?: string;
@@ -77,6 +79,9 @@ export function spent(s: Spend | undefined, usd: number, day = dayOf()): Spend {
   return { day, today: (base.day === day ? base.today : 0) + usd, total: base.total + usd };
 }
 
+/** Pure: a token count in a few characters (1.2M, 340k, 900). */
+export const tokenWords = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(Math.round(n)));
+
 /** `responding`: false when its process beats but its session took no turn for NO_TURN_MS since it was woken. */
 export type Status = { running: boolean; responding: boolean; text: string; model?: string; spend: Spend | null; at?: string };
 
@@ -87,7 +92,11 @@ export function sousChefStatus(now = Date.now(), alive: (o: Owner) => boolean = 
   const ago = Math.max(0, Math.round((now - Date.parse(b.at)) / 1000));
   const when = ago < 90 ? `${ago}s` : ago < 5400 ? `${Math.round(ago / 60)} min` : `${Math.round(ago / 3600)} h`;
   const spend = { ...b.spend, today: b.spend.day === dayOf(new Date(now)) ? b.spend.today : 0 };
-  const money = `$${spend.today.toFixed(2)} today, $${spend.total.toFixed(2)} in all`;
+  const tokens = b.tokens && { ...b.tokens, today: b.tokens.day === dayOf(new Date(now)) ? b.tokens.today : 0 };
+  const money = [
+    ...(!tokens || spend.total > 0 ? [`$${spend.today.toFixed(2)} today, $${spend.total.toFixed(2)} in all`] : []),
+    ...(tokens ? [`${tokenWords(tokens.today)} tokens today, ${tokenWords(tokens.total)} in all (Codex)`] : []),
+  ].join(", ");
   // Not responding: woken, and no output at all since (a long turn that still streams is working).
   const stuck = b.waiting ? now - Math.max(Date.parse(b.waiting), b.lastOutput ? Date.parse(b.lastOutput) : 0) : 0;
   if (alive(b) && now - Date.parse(b.at) < BEAT_STALE_MS && stuck >= NO_TURN_MS)

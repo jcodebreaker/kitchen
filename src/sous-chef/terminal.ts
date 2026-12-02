@@ -52,5 +52,53 @@ export function render(line: string, p: Paint = PLAIN): string[] {
       });
   }
   if (e.type === "result" && e.is_error) return [p.bad(`  ⚠ ${one(String(e.result ?? e.subtype ?? "the turn failed"), 200)}`)];
+  return codexLines(line, p);
+}
+
+type CodexItem = {
+  type?: string;
+  text?: string;
+  command?: string;
+  status?: string;
+  aggregated_output?: string;
+  changes?: { path?: string }[];
+  server?: string;
+  tool?: string;
+  message?: string;
+};
+
+/**
+ * Pure: the same for a `codex exec --json` line (codex-rs/exec/src/exec_events.rs): its messages after a ⏺, each
+ * command or file change on a dim ⎿ line once it completes, a refused one in its words, a failed turn.
+ */
+function codexLines(line: string, p: Paint): string[] {
+  let e: { type?: string; item?: CodexItem; error?: { message?: string }; message?: string };
+  try {
+    e = JSON.parse(line);
+  } catch {
+    return [];
+  }
+  if (e.type === "turn.failed") return [p.bad(`  ⚠ ${one(String(e.error?.message ?? "the turn failed"), 200)}`)];
+  if (e.type === "error") return [p.bad(`  ⚠ ${one(String(e.message ?? "error"), 200)}`)];
+  if (e.type !== "item.completed" || !e.item) return [];
+  const it = e.item;
+  if (it.type === "agent_message" && it.text?.trim()) {
+    const [first, ...rest] = it.text.trim().split("\n");
+    return [`${p.accent("⏺")} ${first}`, ...rest.map((l) => `  ${l}`), ""];
+  }
+  if (it.type === "command_execution" && it.command) {
+    const out = [p.dim(`  ⎿ ${toolLine("Shell", { command: it.command })}`)];
+    // Refused (a guard hook, a shim, a verb that said no): its words, so the person sees why.
+    const why = it.aggregated_output?.match(/Blocked by Kitchen[^\n]*/)?.[0];
+    if (it.status === "declined" || why) out.push(p.bad(`    ✗ ${one(why ?? (it.aggregated_output?.trim() || "declined"), 200)}`));
+    return out;
+  }
+  if (it.type === "file_change" && it.changes?.length) {
+    const out = [p.dim(`  ⎿ ${toolLine("Edit", { file_path: it.changes.map((c) => c.path).join(", ") })}`)];
+    if (it.status === "failed") out.push(p.bad("    ✗ the change was not applied"));
+    return out;
+  }
+  if (it.type === "mcp_tool_call") return [p.dim(`  ⎿ ${it.server ?? ""}.${it.tool ?? ""}`)];
+  if (it.type === "error" && it.message) return [p.dim(`  · ${one(it.message, 200)}`)];
   return [];
 }
