@@ -49,8 +49,20 @@ _Avoid_: Rebase round, conflict round
 ### Running the queue
 
 **Orchestrator**:
-The Claude Code session that runs the queue (`/kitchen run`, or headless through `kitchen run`): it plans each Wave and starts one agent per Lane; it moves Jobs only through `kitchen job` verbs and does no product work itself.
+`kitchen run`, the Node scheduler that runs the queue (ADR 0030): it plans each Wave and starts one agent session per Lane; it moves Jobs only through `kitchen job` verbs and does no product work itself. The in-session `/kitchen run` is retired (ADR 0046).
 _Avoid_: Runner (the removed plain-code loop), dispatcher
+
+**Sous-chef**:
+The person's always-on teammate for every repo on their dashboard (`kitchen sous-chef`, ADR 0046): one persistent Claude session that Kitchen wakes on each Event. It restarts quiet or crashed lanes, keeps `kitchen run` alive, gives builders clearer directions, refines unclear tickets with the person, and leaves a Note for each; it asks before overruling review or handing a Job back, and never merges. The person is the head chef.
+_Avoid_: assistant bot, supervisor, helper
+
+**Event**:
+What Kitchen's code saw on a Job or a repo and hands Sous-chef as one message (`~/.kitchen/events.jsonl`): quiet, crashed, run-stopped, round, needs-human, needs-info, merged, or the person's answer.
+_Avoid_: alert, poll
+
+**Note**:
+A line Sous-chef leaves on a Job (`notes.jsonl`: who, what, when), shown on its step path; an `ask` Note is its question for the person, open until they answer.
+_Avoid_: comment, log line
 
 **Wave**:
 The lanes the Orchestrator starts at once, from `kitchen job next`: downstream first, at most `parallel`, a Job held back only while one it names on its `AFTER:` line is unfinished (Jobs sharing files run side by side).

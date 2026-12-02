@@ -1,0 +1,189 @@
+// ADR 0046: Sous-chef's detection rules on fixture repos (quiet, crashed, run-stopped, a move to the person), the
+// reminder's timing, the verbs that refuse without the person's words, and the guard hook of its session.
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterAll, beforeAll, test } from "vitest";
+import { handBack, overrule } from "../engine/control.ts";
+import type { Job } from "../engine/machine.ts";
+import { createJob, findJob, jobDirOf, updateJob } from "../engine/store.ts";
+import { processStart } from "../lock.ts";
+import { detect, look, NOTHING_SEEN, QUIET_MS } from "./events.ts";
+import { REMIND_AFTER_MS, reminderDue, waitOf } from "./notify.ts";
+
+const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "kitchen-sous-chef-test-")));
+beforeAll(() => {
+  process.env.KITCHEN_HOME = path.join(root, "home");
+});
+afterAll(() => {
+  delete process.env.KITCHEN_HOME;
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+let n = 0;
+/** A repo with one job, in `stage`, with a build lane open when `session` is given (its stream last written `ago` ms back). */
+async function fixture(stage: Job["stage"], o: { session?: { pid: number; start: string | null }; ago?: number; lastLine?: string } = {}) {
+  const repo = path.join(root, `r${++n}`);
+  fs.mkdirSync(repo, { recursive: true });
+  const j = await createJob(repo, { title: "Reserve a book", ticket: { source: "prompt", id: "x" }, body: "x", roundLimit: 3 });
+  const dir = jobDirOf(repo, j.id);
+  const stream = path.join("activity", "m1-build-1.jsonl");
+  const at = new Date(Date.now() - (o.ago ?? 0) - 1000).toISOString();
+  if (o.session) {
+    fs.mkdirSync(path.join(dir, "activity"), { recursive: true });
+    fs.writeFileSync(path.join(dir, stream), `${o.lastLine ?? '{"type":"assistant","message":{"content":[]}}'}\n`);
+    const t = new Date(Date.now() - (o.ago ?? 0));
+    fs.utimesSync(path.join(dir, stream), t, t);
+  }
+  await updateJob(repo, j.id, (x) => ({
+    ...x,
+    stage,
+    running: o.session ? { lane: "build", at, key: `${x.id}/m1/build/1`, stream, session: o.session } : null,
+  }));
+  return { repo, id: j.id };
+}
+const alive = () => ({ pid: process.pid, start: processStart(process.pid) });
+const dead = { pid: 999_999, start: null };
+
+test("quiet: the lane's process lives and its activity had no new line for 10 minutes; said once", async () => {
+  const { repo, id } = await fixture("build", { session: alive(), ago: QUIET_MS + 60_000 });
+  const l = look(repo);
+  assert.equal(l.jobs[0].lane?.state, "quiet");
+  const a = detect(NOTHING_SEEN, [l], new Date(), true);
+  assert.deepEqual(
+    a.events.map((e) => [e.kind, e.job, e.lane]),
+    [["quiet", id, "build"]],
+  );
+  assert.match(a.events[0].text, /no new step for 11 min/);
+  assert.deepEqual(detect(a.seen, [look(repo)]).events, [], "the same quiet stretch is said once");
+  // Working: written a minute ago.
+  const w = await fixture("build", { session: alive(), ago: 60_000 });
+  assert.equal(look(w.repo).jobs[0].lane?.state, "working");
+});
+
+test("crashed: the process is gone and its stream ends without a result; one that ended with its result is not", async () => {
+  const { repo, id } = await fixture("build", { session: dead, ago: 30_000 });
+  const a = detect(NOTHING_SEEN, [look(repo)], new Date(), true);
+  assert.ok(a.events.some((e) => e.kind === "crashed" && e.job === id));
+  assert.ok(!detect(a.seen, [look(repo)]).events.some((e) => e.kind === "crashed"), "said once");
+  const done = await fixture("build", { session: dead, lastLine: '{"_t":"x","type":"result","subtype":"success"}' });
+  assert.equal(look(done.repo).jobs[0].lane?.state, "ended");
+  assert.ok(!detect(NOTHING_SEEN, [look(done.repo)], new Date(), true).events.some((e) => e.kind === "crashed"));
+});
+
+test("run-stopped: no kitchen run while a job could move, said once until a run lives again; a queue waiting on the person is no stop", async () => {
+  const { repo } = await fixture("intake");
+  const l = look(repo);
+  assert.ok(!l.runLive && l.couldMove);
+  const a = detect(NOTHING_SEEN, [l], new Date(), true);
+  assert.deepEqual(
+    a.events.map((e) => e.kind),
+    ["run-stopped"],
+  );
+  assert.deepEqual(detect(a.seen, [look(repo)]).events, []);
+  // A run lived meanwhile, then stopped again: said again.
+  const again = detect({ ...a.seen, stopped: {} }, [look(repo)]);
+  assert.deepEqual(
+    again.events.map((e) => e.kind),
+    ["run-stopped"],
+  );
+  const waiting = await fixture("needs-human");
+  assert.ok(!detect(NOTHING_SEEN, [look(waiting.repo)], new Date(), true).events.length);
+});
+
+test("moves: needs-human, needs-info, a round and a merge are said when they happen, not on the first look", async () => {
+  const { repo, id } = await fixture("build");
+  const first = detect(NOTHING_SEEN, [look(repo)], new Date(), true);
+  await updateJob(repo, id, (j) => ({ ...j, stage: "needs-human", pausedReason: "the review still blocks (F1) after 3 rounds" }));
+  const e = detect(first.seen, [look(repo)]).events.filter((x) => x.kind !== "run-stopped");
+  assert.deepEqual(
+    e.map((x) => x.kind),
+    ["needs-human"],
+  );
+  assert.match(e[0].text, /review still blocks/);
+  await updateJob(repo, id, (j) => ({ ...j, stage: "build", round: 2 }));
+  const s2 = detect(first.seen, [look(repo)]).seen;
+  await updateJob(repo, id, (j) => ({ ...j, stage: "build", round: 3 }));
+  assert.ok(detect(s2, [look(repo)]).events.some((x) => x.kind === "round" && /round 3/.test(x.text)));
+});
+
+test("the reminder: once, 30 minutes after the person was told, while the same wait is unanswered", () => {
+  const j = { id: "004-x", title: "x", stage: "needs-human" as const, moves: 7, pausedReason: "why" };
+  const w = waitOf(j, null);
+  assert.equal(w?.key, "needs-human:m7");
+  const at = Date.parse("2026-12-01T10:00:00Z");
+  const told = { key: "needs-human:m7", at: new Date(at).toISOString() };
+  assert.ok(!reminderDue(told, w?.key ?? null, at + REMIND_AFTER_MS - 1000), "not yet");
+  assert.ok(reminderDue(told, w?.key ?? null, at + REMIND_AFTER_MS));
+  assert.ok(!reminderDue({ ...told, reminded: "t" }, w?.key ?? null, at + 2 * REMIND_AFTER_MS), "only one reminder");
+  assert.ok(!reminderDue(told, waitOf({ ...j, moves: 9 }, null)?.key ?? null, at + REMIND_AFTER_MS), "a new wait is told anew, not reminded");
+  assert.ok(!reminderDue(told, waitOf({ ...j, stage: "build" as never }, null)?.key ?? null, at + REMIND_AFTER_MS), "answered");
+  assert.equal(waitOf({ ...j, stage: "build" as never }, { id: "n3", what: "Let it through?" })?.key, "ask:n3", "Sous-chef's question waits too");
+});
+
+test("overrule and hand-back refuse without the person's own words, and change nothing", async () => {
+  const { repo, id } = await fixture("needs-human");
+  const said: string[] = [];
+  assert.equal(await overrule(repo, id, "RV1-F1", undefined, (l) => said.push(l)), 1);
+  assert.equal(await overrule(repo, id, "RV1-F1", "  ", (l) => said.push(l)), 1);
+  assert.equal(await handBack(repo, id, undefined, (l) => said.push(l)), 1);
+  assert.ok(
+    said.every((l) => /--person/.test(l)),
+    said.join("\n"),
+  );
+  assert.equal(findJob(repo, id).overruled, undefined);
+  assert.equal(findJob(repo, id).stage, "needs-human");
+  // With the words, an unknown finding is still refused: only the job's own review findings.
+  said.length = 0;
+  assert.equal(await overrule(repo, id, "RV1-F9", "let it through", (l) => said.push(l)), 1);
+  assert.match(said[0], /none of its open review findings/);
+});
+
+const GUARD = path.resolve(import.meta.dirname, "..", "..", "hooks", "guard-sous-chef.py");
+function guard(payload: Record<string, unknown>, env: Record<string, string> = {}): string | null {
+  const r = spawnSync("python3", [GUARD], {
+    input: JSON.stringify({ hook_event_name: "PreToolUse", cwd: root, ...payload }),
+    encoding: "utf8",
+    env: { PATH: process.env.PATH as string, ...env },
+  });
+  assert.equal(r.status, 0, r.stderr);
+  return r.stdout.trim() ? (JSON.parse(r.stdout).hookSpecificOutput.permissionDecisionReason as string) : null;
+}
+const bash = (command: string) => ({ tool_name: "Bash", tool_input: { command } });
+
+test("the guard hook: Sous-chef never merges, never pushes to staging or main, and writes only its own files", () => {
+  const repo = path.join(root, "guarded");
+  fs.mkdirSync(repo, { recursive: true });
+  fs.writeFileSync(path.join(repo, "kitchen.yaml"), "staging:\n  branch: integration\n  base: develop\n");
+  const env = { KITCHEN_SOUS_CHEF_REPOS: repo, KITCHEN_SOUS_CHEF_WRITABLE: path.join(root, "home") };
+  for (const c of [
+    "kitchen merge 004",
+    "cd /x && kitchen merge 4 --repo /x",
+    "npx devkitchen merge 4",
+    "node /k/dist/cli.js merge 4",
+    "gh pr merge 12 --squash",
+    "git push origin staging",
+    "git push origin HEAD:main",
+    "git push origin kitchen/004-x:integration",
+    "git push --delete origin develop",
+    "git push --all origin",
+  ])
+    assert.match(String(guard(bash(c), env)), /Blocked by Kitchen/, c);
+  for (const c of [
+    "kitchen status --repo /x",
+    "kitchen job restart 004 --note 'quiet'",
+    "kitchen job show 4 --json",
+    "git push origin sous-chef/fix-x",
+    "gh pr create --fill",
+    "echo merge",
+  ])
+    assert.equal(guard(bash(c), env), null, c);
+  const write = (file_path: string) => guard({ tool_name: "Write", tool_input: { file_path, content: "x" } }, env);
+  assert.match(String(write(path.join(repo, "src", "app.js"))), /doesn't edit project code/);
+  assert.match(String(write(path.join(repo, ".kitchen", "jobs", "001-x", "job.json"))), /Blocked/);
+  assert.equal(write(path.join(root, "home", "bugs", "2026-12-01-x.md")), null);
+  assert.equal(write(path.join(repo, "GLOSSARY.md")), null, "a refine settles terms");
+  assert.equal(write(path.join(repo, "docs", "adr", "0001-x.md")), null);
+});
