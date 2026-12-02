@@ -40,12 +40,20 @@ function sh(cmd: string, o: { cwd: string; env: Record<string, string>; log: str
         process.kill(-(c.pid as number), "SIGKILL");
       } catch {}
     }, o.timeoutSec * 1000);
-    c.on("error", () => {});
-    c.on("close", (code) => {
+    let done = false;
+    const end = (code: number | null) => {
+      if (done) return;
+      done = true;
       clearTimeout(t);
       fs.appendFileSync(o.log, `${stdout.endsWith("\n") || !stdout ? "" : "\n"}[exit ${code}]\n`);
       resolve({ code, stdout });
+    };
+    // It couldn't start (a verify run's checkout gone): a failure whose log says why, resolved once.
+    c.on("error", (e) => {
+      fs.appendFileSync(o.log, `${e.message}${fs.existsSync(o.cwd) ? "" : ` (no folder ${o.cwd})`}\n`);
+      end(127);
     });
+    c.on("close", end);
   });
 }
 
