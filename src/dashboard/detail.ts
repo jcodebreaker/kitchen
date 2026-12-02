@@ -9,9 +9,11 @@ import { type Failure, failureOf } from "../engine/diagnose.ts";
 import { checkFindingKey, criteriaOf, qaDir, readQa } from "../engine/lanes.ts";
 import { type AgentRunRef, CATCH_UP_LIMIT, isActive, isCheck, type Job, type Lane, prOpen, STAGES, type Stage } from "../engine/machine.ts";
 import { deliveryOf, type Message, readMessages } from "../engine/messages.ts";
+import { readNotes } from "../engine/notes.ts";
 import { findJob, jobDirOf } from "../engine/store.ts";
 import { listItems, listProposals } from "../inbox/store.ts";
 import { type LedgerLine, readLedger } from "../ledger/append.ts";
+import { askOf } from "../sous-chef/notify.ts";
 import { activityOf, type Ev } from "./activity.ts";
 import { AGENT_NAMES, agentOf, type Crit, critOf, liveStreams, questionOf, STAGE_NAMES, stateOf } from "./data.ts";
 
@@ -56,7 +58,9 @@ export type MsgEv =
   | { c: "you"; t: string; at: string; kind: Message["kind"]; status: string; sent: boolean; to?: string }
   /** ADR 0032 §3: `diag`, a failed step's three lines and raw output, in place of the raw reason. */
   | { c: "ask"; t: string; at: string; who: string; diag?: Failure }
-  | { c: "sys"; t: string; at: string };
+  | { c: "sys"; t: string; at: string }
+  /** ADR 0046: a note of Sous-chef's on the step path (`ask`: its question for the person, still open or not). */
+  | { c: "note"; t: string; at: string; who: "sous-chef" | "you"; ask?: true; open?: true };
 export type Detail = {
   id: string;
   tl: Seg[];
@@ -303,6 +307,22 @@ export async function detail(repo: string, ref: string): Promise<Detail> {
     if (!evs) continue;
     const i = evs.findIndex((e) => !!e.at && e.at > m.at);
     evs.splice(i < 0 ? evs.length : i, 0, ev);
+  }
+  // ADR 0046: Sous-chef's notes, on the step they were written in, by time (its open question stands out).
+  const asking = askOf(dir);
+  for (const n of readNotes(dir)) {
+    const seg = [...tl].reverse().find((s) => s.start <= n.at) ?? tl[0];
+    if (!seg) continue;
+    const ev: MsgEv = {
+      c: "note",
+      t: n.what,
+      at: n.at,
+      who: n.who,
+      ...(n.ask ? { ask: true as const } : {}),
+      ...(asking?.id === n.id ? { open: true as const } : {}),
+    };
+    const i = seg.evs.findIndex((e) => !!e.at && e.at > n.at);
+    seg.evs.splice(i < 0 ? seg.evs.length : i, 0, ev);
   }
   // ADR 0022: the first line says where the job came from.
   tl[0]?.evs.unshift({

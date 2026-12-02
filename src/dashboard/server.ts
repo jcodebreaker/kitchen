@@ -429,5 +429,16 @@ export async function serveDashboard(
   }
   const a = s.address();
   print(`dashboard: http://127.0.0.1:${typeof a === "object" && a ? a.port : port}/${key ? `#${key}` : ""}  (this machine only; Ctrl-C stops it)`);
+  // ADR 0046 §6: a job still waiting on the person 30 minutes after they were told gets its one reminder, from
+  // whichever long-lived Kitchen process looks first (this one, or Sous-chef's host). Each job remembers it was sent.
+  const { remind } = await import("../sous-chef/notify.ts");
+  const t = setInterval(() => {
+    for (const r of o.private ? [repo] : readRepos(o.file).repos.map((x) => x.path))
+      try {
+        remind(r);
+      } catch {}
+  }, 60_000);
+  t.unref();
+  s.once("close", () => clearInterval(t));
   return s;
 }
