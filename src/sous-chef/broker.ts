@@ -68,11 +68,18 @@ export type Runner = {
   start: (argv: string[], cwd: string, out: number) => ChildProcess;
 };
 
-/** The host's runner: `python3 <guard> --argv kitchen …`, then this build's `kitchen` in `env` (the broker's variable taken out). */
+/**
+ * The host's runner: `python3 <guard> --argv kitchen …`, then this build's `kitchen` in `env`, as Sous-chef's (its
+ * marker stays: a verb knows who calls it), less the broker's variable and the session's shims (Kitchen's own git).
+ */
 export function runner(o: { guard: string; cli: string; env: () => NodeJS.ProcessEnv }): Runner {
   const env = () => {
     const e = { ...o.env() };
     delete e[BROKER_ENV];
+    if (e.PATH)
+      e.PATH = e.PATH.split(path.delimiter)
+        .filter((d) => !/[\\/]sous-chef[\\/]bin$/.test(d))
+        .join(path.delimiter);
     return e;
   };
   return {

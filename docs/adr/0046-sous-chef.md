@@ -18,7 +18,7 @@ The person's words: Sous-chef is "my own executive assistant to the swarm of age
    - `kitchen sous-chef` is a long-lived Kitchen process. It hosts one persistent headless Claude session on the strong model, fed through stdin, the same as ADR 0045.
    - It prints that session's words to the terminal and forwards what the person types. That terminal is "Sous-chef's terminal".
    - The repos are the ones in `~/.kitchen/repos.json` (ADR 0019).
-   - Codex hosting comes later.
+   - Codex hosting came later: see "Codex" below.
 2. **Kitchen code detects trouble and wakes Sous-chef.**
    - Sous-chef doesn't poll. The host appends events to `~/.kitchen/events.jsonl`, one per line, each with repo, job and kind, and wakes the session with each new event as a user message.
    - Event kinds:
@@ -81,3 +81,47 @@ The person's words: Sous-chef is "my own executive assistant to the swarm of age
 - **Notifications.** The first is sent by `moveJob` (any Kitchen process) and by an `--ask` note. The 30-minute reminder is sent by whichever long-lived process looks first: Sous-chef's host or the dashboard server. `KITCHEN_NO_NOTIFY=1` turns them off.
 - **Guard.** `hooks/guard-sous-chef.py` also limits Edit and Write: Kitchen's folder in the home directory, Kitchen's checkout when it runs from one, and a watched repo's glossary and ADRs (what a refine settles). Never project code.
 - **Retired.** The in-session stranded rule (`laneBusy`): a lane open with no session of Kitchen's is stranded. The `kitchen` skill's "Running the queue" and "Refining a ticket" sections; `kitchen refine` stays as the brief writer Sous-chef follows.
+
+## Codex (feat/sous-chef-codex)
+
+`kitchen sous-chef --tool codex` runs Sous-chef on Codex with the same role, events, primer, typed lines, heartbeat and rules. Claude stays the default. The model defaults to Codex's strong tier, and `--model` still works. Every Codex fact below was read in the Codex source (codex-rs).
+
+- **One turn per batch.** Codex has no live input, so each batch of waiting messages becomes one `codex exec --json` turn.
+  - The first turn opens a thread. Its `thread.started` gives the id.
+  - Each later turn is `codex exec … resume <id> <messages>`. `--sandbox`, `-C` and `--add-dir` must come before `resume`.
+  - Anything that arrives during a turn goes into the next one.
+  - A failed turn is retried on the same thread with the same messages.
+  - A resume that never names its thread starts a fresh thread with the primer.
+  - Three failures in five minutes stop Sous-chef, as on Claude.
+- **Role.** The role goes in as `developer_instructions`. Codex adds it as a developer message, and a resume keeps it in the thread.
+- **Guard.** `hooks/guard-sous-chef.py` runs as a PreToolUse hook.
+  - Codex reports shell commands as `Bash` with `{command}`, and edits as `apply_patch` with the patch text. The guard checks each patched path the same way it checks an Edit.
+  - A deny is Claude's `hookSpecificOutput` with nothing else: Codex rejects unknown fields, and anything it can't parse lets the tool run.
+  - Codex only runs a non-managed hook once it is trusted, and an untrusted hook is skipped without a word. Kitchen passes the hook with `-c` and trusts it for this session only, with a `hooks.state` entry keyed to the `-c` layer. That entry holds Codex's own hash of the hook.
+  - The person's `~/.codex` is never touched, and their other hooks keep their own trust. Kitchen never uses `--dangerously-bypass-hook-trust` or the sandbox bypass.
+- **Proof the guard runs.** Each fresh thread starts with a check turn: read-only, network off, "reply ready".
+  - A SessionStart hook, trusted the same way, writes a canary file.
+  - With no canary, Sous-chef refuses to start before any working turn.
+  - Every later turn is checked the same way; a turn without the canary stops Sous-chef.
+- **Defence in depth.**
+  - Codex features that skip the hook or bring other tools are turned off at the root and in every profile:
+    - unified exec, whose `write_stdin` types into a running shell with no PreToolUse;
+    - code mode and the zsh forks;
+    - apps, plugins, the browsers and computer use;
+    - subagents.
+  - The session's PATH starts with guarded `kitchen`, `git` and `gh` shims. Each asks the guard (`--argv`) before running the real one, so a merge or protected push is refused however the command was typed.
+- **Sandbox.** The session runs `workspace-write` with the network on. It can write:
+  - its working folder;
+  - `~/.kitchen`;
+  - each watched repo (a refine's glossary and ADRs; Codex keeps their `.git` read-only);
+  - Kitchen's checkout and its git dirs, when it runs from one (fix branches, pushed and opened as PRs as on Claude);
+  - temp.
+- **Kitchen verbs run in the host.** Codex's sandbox holds every process a command starts (seatbelt: "child processes inherit the policy of their parent"). It may also signal and inspect only its own processes. Run inside it, three things would break:
+  - a `kitchen run --wake` would start lanes that couldn't edit a checkout;
+  - `kitchen job restart` couldn't end a lane;
+  - liveness checks would misread.
+
+  So inside the session, `kitchen` hands its argv to the host through `~/.kitchen/sous-chef/broker/` (`src/sous-chef/broker.ts`). The host checks it with the same guard and runs it outside the sandbox as Sous-chef (`KITCHEN_SOUS_CHEF=1`, so `--person` and the person's stop still hold), and the output goes back the same way.
+- **Spend.** Codex reports tokens, not dollars. `turn.completed` carries the thread's running totals, and the heartbeat keeps the new tokens of each turn. The status line and dashboard footer say so.
+
+**Weaker than on Claude.** A command the shell runs by absolute path, such as `/usr/bin/git push origin main`, skips the shims. The hook still refuses it, as it does on Claude. Codex's hook runs with a 30 s timeout. If it fails or times out, the command goes through. On Claude, a broken guard never blocks either.

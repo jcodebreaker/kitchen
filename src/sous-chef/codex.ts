@@ -165,7 +165,8 @@ export function writableRoots(o: { home: string; repos: string[]; source?: strin
     const r = spawnSync("git", ["-C", o.source, "rev-parse", "--path-format=absolute", "--git-common-dir", "--git-dir"], { encoding: "utf8" });
     if (r.status === 0) roots.push(...r.stdout.trim().split("\n").filter(Boolean));
   }
-  return [...new Set(roots.map((d) => path.resolve(d)))];
+  // A root must be there to be bound (a repo since moved: left out).
+  return [...new Set(roots.map((d) => path.resolve(d)))].filter((d) => fs.existsSync(d));
 }
 
 /**

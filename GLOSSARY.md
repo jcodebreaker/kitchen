@@ -61,7 +61,7 @@ _Avoid_: Integration round
 _Avoid_: Runner (the removed plain-code loop), dispatcher
 
 **Sous-chef**:
-The person's always-on teammate for every repo on their dashboard (`kitchen sous-chef`, ADR 0046): one persistent Claude session that Kitchen wakes on each Event. It restarts quiet or crashed lanes, keeps `kitchen run` alive, gives builders clearer directions, refines unclear tickets with the person, and leaves a Note for each; it asks before overruling review or handing a Job back, and never merges. The person is the head chef.
+The person's always-on teammate for every repo on their dashboard (`kitchen sous-chef`, ADR 0046): one persistent Claude session (or Codex, `--tool codex`) that Kitchen wakes on each Event. It restarts quiet or crashed lanes, keeps `kitchen run` alive, gives builders clearer directions, refines unclear tickets with the person, and leaves a Note for each; it asks before overruling review or handing a Job back, and never merges. The person is the head chef.
 _Avoid_: assistant bot, supervisor, helper
 
 **Event**:
