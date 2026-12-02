@@ -4,8 +4,11 @@
 // removed after); `--reset` runs app.reset too. Both start the app with the person's environment, so each is said
 // first and only ever run when asked: Kitchen can't tell from a command whether it touches the person's own data.
 // `kitchen init` runs the default report. `kitchen run`'s preflight refuses on a failing `requires`.
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { findBin } from "../agents/find-bin.ts";
+import { buildId, OWN_CLI } from "../agents/own-kitchen.ts";
 import { type LaneSetup, providerWords, readLaneSetup } from "../agents/provider.ts";
 import { prepareOf, runShell } from "../checks/run-checks.ts";
 import { type Config, loadConfig } from "../config.ts";
@@ -30,6 +33,7 @@ import {
   stopDoctorLeftover,
 } from "../qa/app.ts";
 import { browserNeed, type Probe, resolveBrowser } from "../qa/browser.ts";
+import { KITCHEN_VERSION } from "../version.ts";
 
 export type Row = { what: string; state: "ok" | "missing" | "failing" | "not tried" | "set"; detail: string; fix?: string };
 export type Report = { rows: Row[] };
@@ -318,6 +322,31 @@ export const lanesRow = (
     : `lanes start clean · ${providerWords(cfg.agent.tool, setup, env)}`,
 });
 
+/**
+ * ADR 0049: whether the `kitchen` first on PATH is this one. Said, never a failure: every session Kitchen starts runs
+ * this one whatever PATH says; only the person's own shell would get the other.
+ */
+export function kitchenRow(env: NodeJS.ProcessEnv = process.env): Row {
+  const here = `${OWN_CLI} (${KITCHEN_VERSION})`;
+  const found = findBin("kitchen", env.PATH);
+  if (!path.isAbsolute(found)) return { what: "kitchen", state: "set", detail: `none on your PATH; Kitchen's sessions run this one: ${here}` };
+  const real = (p: string) => {
+    try {
+      return fs.realpathSync(p);
+    } catch {
+      return p;
+    }
+  };
+  if (real(found) === real(OWN_CLI) || path.basename(path.dirname(found)) === buildId())
+    return { what: "kitchen", state: "ok", detail: `the kitchen on your PATH is this one: ${here}` };
+  const v = spawnSync(found, ["--version"], { encoding: "utf8", timeout: 10_000 }).stdout?.trim().split("\n").pop() || "version unknown";
+  return {
+    what: "kitchen",
+    state: "set",
+    detail: `the kitchen on your PATH (${real(found)}, ${v}) is not this one, ${here}: Kitchen's sessions run this one; your shell runs the other`,
+  };
+}
+
 /** Another doctor holds the repo's doctor lock. */
 export class DoctorBusy extends Error {}
 
@@ -357,7 +386,7 @@ export async function doctorReport(
           await stopDoctorLeftover(repo);
           const req = await requiresRows(repo, cfg, log, ctl);
           const app = o.app || o.reset ? await appRows(repo, cfg, log, { reset: o.reset, ctl }) : staticRows(cfg, { doctor: !o.init });
-          return { rows: [...req, browserRow(cfg), lanesRow(cfg), ...app], log };
+          return { rows: [...req, browserRow(cfg), lanesRow(cfg), kitchenRow(), ...app], log };
         } finally {
           process.off("SIGINT", onSignal);
           process.off("SIGTERM", onSignal);
