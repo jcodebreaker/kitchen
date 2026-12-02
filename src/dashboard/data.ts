@@ -57,6 +57,8 @@ export function workStage(j: Pick<Job, "stage" | "pausedFrom" | "escalatedFrom">
   if (j.stage === "needs-human" || j.stage === "rejected") return j.escalatedFrom ?? "intake";
   return j.stage;
 }
+/** ADR 0045: each lane's agent by name, as the step path and a running job's live line say it ("Builder: …"). */
+export const AGENT_NAMES: Partial<Record<Stage, string>> = { intake: "Intake", build: "Builder", qa: "QA", review: "Review", regress: "Merge check" };
 export const phaseOf = (s: Stage): Phase => PHASES.find((p) => (p.stages as readonly Stage[]).includes(s))?.k ?? "intake";
 export const agentOf = (s: Stage): string | null => AGENT[s] ?? null;
 export type JobState = "you" | "run" | "paused" | "done" | "rejected";
@@ -295,6 +297,8 @@ export type JobCard = {
   q: string | null;
   pausedBy: "pause" | "stop" | null;
   live: Ev | null;
+  /** ADR 0045: the agent whose live line that is, by name ("Builder"); null with no lane open. */
+  who: string | null;
   /** A lane agent works on it now (a lane is open and an orchestrator is alive). */
   runnerOn: boolean;
   /** ADR 0030 §3: its lane session ended and Kitchen hasn't finished the lane yet. */
@@ -506,6 +510,7 @@ export async function snapshot(repo: string, now = Date.now()): Promise<Snapshot
       q: questionOf(j, dir),
       pausedBy: pausedByYou(j) ? (j.pausedReason === BY_YOU_STOPPED ? "stop" : "pause") : null,
       live: (cur && fs.existsSync(cur) ? activityOf(cur, [j.worktree, repo]) : []).at(-1) ?? null,
+      who: j.running ? (AGENT_NAMES[j.running.lane] ?? null) : null,
       runnerOn: !!j.running && orch.running,
       // ADR 0030 §3: only while the run that would finish it lives; after --stop the lane waits for the next run.
       finishing: !!run && finishing(j),

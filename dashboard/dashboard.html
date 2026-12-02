@@ -365,7 +365,7 @@ a.btn{text-decoration:none}a.btn:not(.pri):not(.act){color:var(--fg)}
 .ev.agent,.ev.ask{padding:2px 0}
 .ev .whoo{display:block;font-size:12px;color:var(--faint);margin-bottom:2px}
 .ev.agent p,.ev.ask p{margin:0;color:var(--fg);line-height:1.5}
-.ev.ask p{white-space:pre-line}
+.ev.ask p,.ev.agent p{white-space:pre-line}
 .ev.ask{border:1px solid var(--act-line);background:var(--act-bg);border-radius:10px;padding:10px 12px;margin:2px 0}
 .ev.ask .whoo{color:var(--act-fg);font-weight:500}
 .ev.you{align-self:flex-end;max-width:88%;display:flex;flex-direction:column;align-items:flex-end;gap:3px;margin:4px 0}
@@ -373,6 +373,23 @@ a.btn{text-decoration:none}a.btn:not(.pri):not(.act){color:var(--fg)}
 .ev.you .ms{font-size:11.5px;color:var(--faint)}
 .ev.you.in{animation:youin .3s var(--ease)}
 @keyframes youin{from{opacity:0;transform:translateY(14px) scale(.97)}}
+/* ADR 0045: the step path (a row per agent session) and one agent's own conversation (docs/mockups/sous-chef-live.html) */
+.strm{display:grid;grid-template-columns:16px minmax(0,1fr) auto 14px;gap:10px;align-items:start;text-align:left;padding:8px;margin:2px -8px;border-radius:8px;transition:background .12s;width:calc(100% + 16px)}
+.strm:hover{background:var(--hover)}
+.strm svg{margin-top:1px}
+.strm .nm{font-weight:600}
+.strm .nm i{font-style:normal;font-weight:400;color:var(--faint);margin-left:6px;font-size:12.5px}
+.strm .ln{display:block;font-size:12.5px;color:var(--mute);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.strm .ln.bad{color:var(--fail)}
+.strm .du{font-size:11.5px;color:var(--faint);padding-top:2px}
+.strm .go{color:var(--faint);padding-top:2px}
+.strm:hover .go{color:var(--fg)}
+.yourmsg{margin:2px 0 6px 26px;font-size:12.5px;color:var(--fg2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.yourmsg b{font-weight:500;color:var(--fg)}
+.pscroll.cv h1{font-size:17px;margin-bottom:4px}
+.cvsub{color:var(--mute);font-size:12.5px;margin-bottom:14px}
+.cvlist{display:flex;flex-direction:column;gap:9px}
+.closed{font-size:12.5px;color:var(--faint);padding:4px 2px}
 
 .crit{display:grid;grid-template-columns:16px 1fr;gap:3px 10px;padding:11px 0;border-top:1px solid var(--line);align-items:start}
 .crit:first-child{border-top:0}
@@ -829,7 +846,7 @@ const sv=(d,w=16)=>`<svg width="${w}" height="${w}" viewBox="0 0 16 16" fill="no
 const I={
   msg:sv('<path d="M2.5 4.5a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2H8l-3.2 2.4V11.5h-.3a2 2 0 0 1-2-2z"/>'),
   up:sv('<path d="M8 12.5v-9M4 7l4-4 4 4"/>',14), pause:sv('<path d="M5.5 3.5v9M10.5 3.5v9"/>',14), play:sv('<path d="M5 3.2l7.5 4.8L5 12.8z"/>',14),
-  stop:sv('<rect x="4" y="4" width="8" height="8" rx="1.5"/>',14), trash:sv('<path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.6 4.5l.6 8.4a1 1 0 0 0 1 .9h3.6a1 1 0 0 0 1-.9l.6-8.4"/>',14), x:sv('<path d="M4 4l8 8M12 4l-8 8"/>'), back:sv('<path d="M10 3L5 8l5 5"/>'),
+  stop:sv('<rect x="4" y="4" width="8" height="8" rx="1.5"/>',14), trash:sv('<path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.6 4.5l.6 8.4a1 1 0 0 0 1 .9h3.6a1 1 0 0 0 1-.9l.6-8.4"/>',14), x:sv('<path d="M4 4l8 8M12 4l-8 8"/>'), back:sv('<path d="M10 3L5 8l5 5"/>'), go:sv('<path d="M6 3l5 5-5 5"/>',14),
   search:sv('<circle cx="7" cy="7" r="4.2"/><path d="M10.2 10.2L13.5 13.5"/>'), gear:sv('<circle cx="8" cy="8" r="2"/><path d="M8 1.8v2M8 12.2v2M1.8 8h2M12.2 8h2M3.6 3.6l1.4 1.4M11 11l1.4 1.4M12.4 3.6L11 5M5 11l-1.4 1.4"/>'),
   box:sv('<path d="M2.5 5L8 2.5 13.5 5v6L8 13.5 2.5 11zM2.5 5L8 7.5 13.5 5M8 7.5v6"/>'),
   copy:sv('<rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.5v-.5a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 3v5A1.5 1.5 0 0 0 4 9.5h.5"/>',14),
@@ -958,9 +975,11 @@ function evText(e){return e.c==="tool"?(e.tg||e.t):e.t}
 const dfHTML=(a,d)=>`<span class="df num"><span class="a">+${a}</span> <span class="d">−${d}</span></span>`;
 const liveOpen=e=>e&&e.c==="tool"&&e.dur==null;
 const elapsed=at=>Math.max(0,(Date.now()-Date.parse(at))/1000);
-function evHTML(e,uid,anim){
+function evHTML(e,uid,anim,who){
   const a=anim?" in":"";
   if(e.c==="think") return `<div class="ev think${a}"><span>${esc(e.t)}</span></div>`;
+  /* ADR 0045: the agent's reply to a message you sent it while it worked */
+  if(e.c==="say") return `<div class="ev agent${a}"><span class="whoo">${esc(who||"Agent")}</span><p>${esc(e.t)}</p></div>`;
   if(e.c==="tool"){const live=liveOpen(e);return `<div class="ev tool${live?" live":""}${a}"><span class="vb">${esc(e.vb||e.t)}</span><span class="tg${live?" shim":""}">${esc(e.tg||"")}</span>${e.df?dfHTML(...e.df):""}<span class="du num" ${live&&e.at?`data-at="${esc(e.at)}"`:""}>${live?(e.at?elapsed(e.at).toFixed(1):"0.0")+"s":(e.dur||0).toFixed(1)+"s"}</span></div>`}
   if(e.c==="res"||e.c==="bad") return `<div class="ev ${e.c}${a}">${e.c==="res"?I.chk:I.xx}<span>${esc(e.t)}</span></div>`;
   if(e.c==="you") return `<div class="ev you${a}"><div class="bub">${esc(e.t)}</div><div class="ms">${esc(e.status)}${e.at?" · "+hhmm(e.at):""}</div></div>`;
@@ -984,7 +1003,8 @@ function liveHTML(j){
   if(!j.runnerOn) return h+`<span>${esc(waitTxt(j))}</span>`;
   if(j.finishing) return h+`<span class="shim">${FINISHING}</span>`;
   if(!j.agent&&!j.live) return h+`<span class="shim">${esc(j.step&&j.step.split(" · ").pop()||"Working")}</span>`;
-  return h+liveEv(j);
+  /* ADR 0045: the live line names the agent ("Builder: …") unless the step already does */
+  return h+(j.who&&j.who!==st.nm?`<span>${esc(j.who)}: </span>`:"")+liveEv(j);
 }
 function liveEv(j){
   const e=j.live; if(!e) return `<span class="shim">Starting</span>`;
@@ -1229,7 +1249,7 @@ function message(id){
   const j=J(id); if(!j)return;
   if(view==="board"&&open!==id)openJob(id);
   if(held(j)&&open!==id){askChanges(id,!(asking.has(id)&&expanded===id));return}
-  if(open===id){expanded=null;renderList();const t=$(`[data-draft="${id}"][data-where="panel"]`)||$(`[data-where="panel"][data-q]`);if(t)t.focus();return}
+  if(open===id){expanded=null;renderList();const t=$(`[data-draft="${id}"][data-where="${conv?"conv":"panel"}"]`)||$(`[data-where="panel"][data-q]`);if(t)t.focus();return}
   expanded=expanded===id?null:id;sel=id;renderList();
   const t=$(`textarea[data-draft="${id}"][data-where="row"]`);if(t){t.focus();t.closest(".rw").scrollIntoView({block:"nearest"})}
 }
@@ -1257,8 +1277,10 @@ async function send(id){
   sureRefine.delete(id);
   clearDraft(id);
   const d=details[id];
-  if(d&&open===id){const last=d.tl.at(-1);if(last){last.evs.push({c:"you",t:text,at:new Date().toISOString(),kind:verb,status:"Sending…"});if(tab==="activity")renderPanel()}}
-  const r=await post(verb,verb==="follow-up"?{id:j.id,text,reopen:true}:verb==="answer"&&j.diag&&j.diag.kind==="merge"?{id:j.id,text,to:"build"}:{id:j.id,text});
+  /* ADR 0045: from an agent's conversation, a steer goes to that agent (`to`: its session). */
+  const cr=verb==="steer"&&open===id?runIn(j):null,to=cr?cr.key:undefined;
+  if(d&&open===id){const evs=cr?cr.evs:(d.tl.at(-1)||{}).evs;if(evs){evs.push({c:"you",t:text,at:new Date().toISOString(),kind:verb,status:"Sending…",...(to?{to}:{})});if(tab==="activity")renderPanel()}}
+  const r=await post(verb,verb==="follow-up"?{id:j.id,text,reopen:true}:verb==="answer"&&j.diag&&j.diag.kind==="merge"?{id:j.id,text,to:"build"}:{id:j.id,text,...(to?{to}:{})});
   if(r.ok&&verb==="follow-up")asking.delete(id);
   if(!r.ok){drafts[id]=text;$$(`textarea[data-draft="${id}"]`).forEach(o=>o.value=text);grow();nope(id);toast(said(r.lines)||"Not sent")}
   else{if(open!==id){expanded=null;toast(verb==="steer"?`Sent to ${agent(j)} on ${j.num}`:verb==="answer"?`Answer sent to ${j.num}`:`${j.num} reopened for another round`,"View",()=>openJob(id))}}
@@ -1284,7 +1306,62 @@ function reject(id){const j=J(id);let undone=false;
   setTimeout(async()=>{if(undone)return;const r=await post("reject",{id:j.id});if(!r.ok)toast(said(r.lines)||"Reject refused");refreshSoon()},5000)}
 
 /* ───────── panel ───────── */
+/* ADR 0045: the step path. A step an agent worked in is a row per agent session (who, model, state, live line);
+   clicking one opens its own conversation (conv: its key). A step no agent worked in (you, paused, ready) stays a step. */
+let conv=null;
+const runsOf=d=>d?d.tl.flatMap(s=>s.runs||[]):[];
+const runIn=j=>conv?runsOf(details[j.id]).find(r=>r.key===conv)||null:null;
+const evLn=e=>e.c==="tool"?(e.vb||e.t)+" "+(e.tg||""):e.t;
+/* A working session's live line, or what it ended on (`sum`). */
+function runLn(j,r,sum){
+  if(r.st!=="run")return {t:sum||r.sum||(r.st==="stopped"?"Stopped before it finished":"Done")};
+  if(!j.runnerOn)return {t:waitTxt(j)};
+  if(j.finishing)return {t:FINISHING,live:1};
+  const e=r.evs.filter(x=>x.c!=="you"&&x.c!=="sys").at(-1);
+  return {t:e?evLn(e):"Starting",live:1};
+}
+function runHTML(j,s,r,last){
+  const end=last&&s.st!=="run"&&s.st!=="ok"?s.st:null,ln=runLn(j,r,last?s.sum:"");
+  const ic=r.st==="run"?(j.runnerOn?S.run:S.paused):S[end||(r.st==="bad"?"bad":r.st==="stopped"?"back":"ok")]||S.ok;
+  const du=r.end?fmtL((Date.parse(r.end)-Date.parse(r.start))/1000):r.live?"live":"";
+  return `<button type="button" class="strm" data-act="conv" data-key="${esc(r.key)}" title="Open ${esc(r.nm)}'s conversation"><span>${ic}</span><span><span class="nm">${esc(r.nm)}${s.round>1?" · round "+s.round:""}<i>${esc(r.who)}</i></span><span class="ln${ln.live?" shim":""}${end==="bad"?" bad":""}" data-run="${esc(r.key)}">${esc(ln.t)}</span></span><span class="du mono num">${du}</span><span class="go">${I.go}</span></button>${r.you.map(m=>`<div class="yourmsg">You: <b>${esc(m.t)}</b></div>`).join("")}`;
+}
+function pathHTML(j,s,i,n){
+  const last=i===n-1;
+  return s.runs.map((r,k)=>runHTML(j,s,r,k===s.runs.length-1)).join("")
+    +(s.sk&&s.sk.length?`<div class="sgsk" title="Skills quoted into this step's prompt">${s.sk.map(n=>`<span class="mono" title="${esc(n)}">${esc(n.split(":").pop())}</span>`).join("")}</div>`:"")
+    +(last&&j.checking?`<div class="sgsum ckr" id="segck">${ckPanel(j)}</div>`:"")
+    +(s.evs.length?`<div class="evs" ${last?'id="evs"':""}>${s.evs.map(e=>evHTML(e)).join("")}</div>`:"");
+}
+function openConv(k){conv=k;renderPanel(true)}
+function closeConv(){conv=null;renderPanel(true)}
+/* Its conversation: what it did and said, your messages to it (saved on the job, and how each is read), a composer to it. */
+function convHTML(j,r){
+  const st=r.st==="run"?(!j.runnerOn?"waiting":j.finishing?"finishing":"working now"):r.st==="stopped"?"stopped":r.st==="bad"?"sent back":"finished";
+  const evs=r.evs.length?r.evs.map(e=>evHTML(e,null,false,r.nm)).join(""):`<div class="none">${r.st==="run"?"Starting…":"Nothing recorded."}</div>`;
+  return `<div class="ph"><button class="ib" data-act="conv-back" aria-label="Back to ${esc(j.num)}" title="Back to ${esc(j.num)}">${I.back}</button><span class="mono">${esc(j.num)}</span><span>·</span><span>${esc(r.nm)}</span><span class="sp"></span><button class="ib" onclick="closePanel()" aria-label="Close" title="Close">${I.x}</button></div>
+    <div class="pscroll cv" id="pscroll"><h1>${esc(r.nm)}</h1><div class="cvsub">${esc(r.who)} · ${st}${r.calls?" · "+r.calls+(r.calls===1?" call":" calls"):""}</div><div class="cvlist" id="cvl">${evs}</div></div>
+    <div class="pcmp">${convCmp(j,r)}</div>`;
+}
+function convCmp(j,r){
+  if(r.st!=="run"||j.state!=="run")return `<div class="closed">${esc(r.nm)} ${r.st==="run"?"isn't working now":"has finished"}. To say something about ${esc(j.num)}, go back: its next agent reads it.</div>`;
+  const ph=`Ask ${r.nm} something, or steer it…`;
+  const hint=r.live?"Saved on the job. Something new becomes a new ticket":`Saved on the job: the next agent reads this (${r.nm} can't read messages while it works)`;
+  return `<form class="cmp" data-cmp="${esc(j.id)}"><div class="chips">${["What are you doing right now?","Keep the diff minimal"].map(c=>`<button type="button" class="chip" data-act="chip" data-id="${esc(j.id)}">${esc(c)}</button>`).join("")}</div>
+    <div class="box"><textarea rows="1" data-draft="${esc(j.id)}" data-where="conv" placeholder="${esc(ph)}" aria-label="${esc(ph)}" maxlength="4000">${esc(drafts[j.id]||"")}</textarea>
+    <div class="cbar"><span class="hint">${esc(hint)}</span><span class="sp"></span><button class="send" type="submit" aria-label="Send" title="Send">${I.up}</button></div></div></form>`;
+}
+function convUpdate(old,d){
+  const a=runsOf(old).find(r=>r.key===conv),b=runsOf(d).find(r=>r.key===conv);
+  const box=$("#cvl"),sc=$("#pscroll"),n=a?a.evs.length:0;
+  if(!a||!b||!box||a.st!==b.st||a.live!==b.live||a.you.map(m=>m.status).join()!==b.you.map(m=>m.status).join()||b.evs.length<n||(n&&JSON.stringify(a.evs[n-1])!==JSON.stringify(b.evs[n-1]))){renderPanel();return}
+  const stick=sc.scrollHeight-sc.scrollTop-sc.clientHeight<90;
+  if(!n&&b.evs.length)box.innerHTML="";
+  for(const e of b.evs.slice(n))box.insertAdjacentHTML("beforeend",evHTML(e,null,true,b.nm));
+  if(b.evs.length>n&&stick)sc.scrollTo({top:sc.scrollHeight,behavior:RM?"auto":"smooth"});
+}
 function segHTML(j,s,i,n){
+  if(s.runs&&s.runs.length)return pathHTML(j,s,i,n);
   const last=i===n-1,can=s.evs.length>0&&!last,isOpen=last||openSegs.has(j.id+":"+i)||s.evs.some(e=>e.c==="you"&&e.sent);
   const state=s.st==="run"&&!j.runnerOn?"paused":s.st;
   const who=[s.who||(s.st==="you"?"you":"Kitchen"),s.round>1?"round "+s.round:"",can&&s.calls?s.calls+(s.calls===1?" call":" calls"):""].filter(Boolean).join(" · ");
@@ -1319,8 +1396,12 @@ function statusOf(j){return j.state==="you"?(prOpen(j)?"PR open · waiting for r
 function paintHead(){const j=J(open);if(!j)return;const ck=$("#segck");if(ck&&j.checking)ck.innerHTML=ckPanel(j);const t=$("#tabs");if(t)t.innerHTML=tabsHTML(j);const st=$("#pst");if(st)st.innerHTML=icon(j)+esc(statusOf(j));if(tab!=="activity"){const b=$("#tabbody");if(b)b.innerHTML=tabBody(j)}}
 function panelUpdate(old,d){
   if(!old||tab!=="activity"){renderPanel();return}
-  const shape=x=>x.tl.map(s=>[s.stage,s.st,s.sum,s.end,s.evs.filter(e=>e.c==="you").map(e=>e.status).join()].join("~")).join("|");
+  if(conv){convUpdate(old,d);return}
+  const shape=x=>x.tl.map(s=>[s.stage,s.st,s.sum,s.end,s.evs.filter(e=>e.c==="you").map(e=>e.status).join(),(s.runs||[]).map(r=>[r.key,r.st,r.live,r.sum,r.you.map(m=>m.status).join()].join("^")).join()].join("~")).join("|");
   if(shape(old)!==shape(d)){renderPanel();return}
+  // ADR 0045: a working agent's row says what it does now.
+  const oj=J(open);
+  if(oj)for(const r of runsOf(d))if(r.st==="run"){const n=$(`[data-run="${CSS.escape(r.key)}"]`),ln=runLn(oj,r,"");if(n&&n.textContent!==ln.t){n.textContent=ln.t;n.classList.toggle("shim",!!ln.live)}}
   const a=old.tl.at(-1),b=d.tl.at(-1);
   if(!a||!b){renderPanel();return}
   const box=$("#evs"),sc=$("#pscroll");if(!box){if(b.evs.length!==a.evs.length)renderPanel();else paintHead();return}
@@ -1335,6 +1416,11 @@ function panelUpdate(old,d){
 function renderPanel(scrollEnd){
   const p=$("#panel"); const j=open&&J(open); if(!j){if(open&&!J(open))open=null;p.classList.remove("on");return}
   const g=wgroup(j),sc0=$("#pscroll"),keep=sc0&&!scrollEnd?sc0.scrollTop:null,atEnd=sc0?sc0.scrollHeight-sc0.scrollTop-sc0.clientHeight<90:true;
+  // ADR 0045: one agent's conversation in place of the job, until Back (another job, or a session gone, ends it).
+  if(conv&&!conv.startsWith(j.id+"/"))conv=null;
+  const cr=runIn(j);
+  if(cr){keepFocus(()=>{$("#pin").innerHTML=convHTML(j,cr)});p.classList.add("on");grow();const sc=$("#pscroll");sc.scrollTop=keep===null||atEnd?sc.scrollHeight:keep;return}
+  if(conv&&details[j.id])conv=null;
   const ss=steps(j),i=sidx(j);
   const ctl=g==="run"?`<span class="ctl"><button type="button" class="btn sm" data-act="${j.state==="paused"?"resume":"pause"}" data-id="${esc(j.id)}">${j.state==="paused"?I.play+"Resume":I.pause+"Pause"}</button>${j.state==="paused"?"":`<button type="button" class="btn ghost sm stop" data-act="stop" data-id="${esc(j.id)}" title="Stop this job (you can resume it later)">${I.stop}Stop</button>`}</span><span class="div" aria-hidden="true"></span>`:"";
   const sub=[j.kind,j.risk&&!isCk(j)?j.risk+" risk":""].filter(Boolean).join(" · ");
@@ -1348,8 +1434,8 @@ function renderPanel(scrollEnd){
   p.classList.add("on"); grow();
   const sc=$("#pscroll"); if(tab==="activity"&&(keep===null||atEnd))sc.scrollTop=sc.scrollHeight; else if(keep!==null)sc.scrollTop=keep;
 }
-function openJob(id){if(!J(id))return;$("#toast").classList.remove("on");const first=open!==id;open=id;sel=id;tab=first?"activity":tab;if(expanded===id)expanded=null;renderList();renderPanel(first);if(first)refreshSoon()}
-function closePanel(){open=null;renderList();renderPanel()}
+function openJob(id){if(!J(id))return;$("#toast").classList.remove("on");const first=open!==id;open=id;sel=id;tab=first?"activity":tab;if(first)conv=null;if(expanded===id)expanded=null;renderList();renderPanel(first);if(first)refreshSoon()}
+function closePanel(){open=null;conv=null;renderList();renderPanel()}
 function setTab(t){tab=t;renderPanel()}
 function togSeg(i){const k=open+":"+i;openSegs.has(k)?openSegs.delete(k):openSegs.add(k);renderPanel()}
 
@@ -1419,14 +1505,14 @@ document.addEventListener("keydown",e=>{
   else if(e.key==="Enter"&&t.dataset&&t.dataset.row){openJob(t.dataset.row)}
   else if(e.key==="Enter"&&sel){openJob(sel)}
   else if(e.key==="r"&&(sel||open)){e.preventDefault();message(open||sel)}
-  else if(e.key==="Escape"){if(expanded){expanded=null;renderList()}else if(open)closePanel()}
+  else if(e.key==="Escape"){if(expanded){expanded=null;renderList()}else if(conv&&open)closeConv();else if(open)closePanel()}
 });
 
 /* ───────── one listener for every job action: the id travels in data-id, never inside a handler ───────── */
 document.addEventListener("click",e=>{
   const b=e.target.closest("[data-act]");
   if(b){const id=b.dataset.id,a=b.dataset.act;e.stopPropagation();
-    if(a==="message")message(id);else if(a==="pause")pause(id);else if(a==="resume")resume(id);else if(a==="stop")stopJob(id);else if(a==="reject")reject(id);else if(a==="chip")useChip(id,b);else if(a==="copy")copyRun();else if(a==="start-runner")startRunner();else if(a==="ask")askChanges(id,true);else if(a==="ask-cancel")askChanges(id,false);else if(a==="copy-branch")copyBranch(id);else if(a==="copy-cmd")copyCmd(b.dataset.cmd);else if(a==="approve")approve(id);else if(a==="merge")mergeJob(id);else if(a==="from")goFrom(id);else if(a==="found")goFound(id,b.dataset.pid);else if(a==="promote")promote(id);else if(a==="remove-job")removeJob(id);
+    if(a==="message")message(id);else if(a==="pause")pause(id);else if(a==="resume")resume(id);else if(a==="stop")stopJob(id);else if(a==="reject")reject(id);else if(a==="chip")useChip(id,b);else if(a==="copy")copyRun();else if(a==="start-runner")startRunner();else if(a==="ask")askChanges(id,true);else if(a==="ask-cancel")askChanges(id,false);else if(a==="copy-branch")copyBranch(id);else if(a==="copy-cmd")copyCmd(b.dataset.cmd);else if(a==="approve")approve(id);else if(a==="merge")mergeJob(id);else if(a==="from")goFrom(id);else if(a==="found")goFound(id,b.dataset.pid);else if(a==="promote")promote(id);else if(a==="remove-job")removeJob(id);else if(a==="conv")openConv(b.dataset.key);else if(a==="conv-back")closeConv();
     return}
   const r=e.target.closest("[data-row]");if(r)openJob(r.dataset.row);
 });

@@ -5,9 +5,12 @@
 import fs from "node:fs";
 import { StringDecoder } from "node:string_decoder";
 
-/** One line of activity. `tool` is a call (open while `dur` is null), `res`/`bad` its outcome, `think` a short line of the agent's own text. */
+/**
+ * One line of activity. `tool` is a call (open while `dur` is null), `res`/`bad` its outcome, `think` a short line of
+ * the agent's own text. ADR 0045: `say`, its whole reply to a message the person sent it while it worked.
+ */
 export type Ev = {
-  c: "think" | "tool" | "res" | "bad";
+  c: "think" | "tool" | "res" | "bad" | "say";
   t: string;
   /** tool: the verb shown in the chip (Read, Edit, Bash, Kitchen…) and its target. */
   vb?: string;
@@ -35,6 +38,7 @@ type Line = {
   timestamp?: string;
   type?: string;
   isSidechain?: boolean;
+  isReplay?: boolean;
   message?: { content?: string | Block[] };
   item?: {
     id?: string;
@@ -73,6 +77,9 @@ const plain = (s: string) => s.replace(/\*\*|__|`/g, "").replace(/^#+\s*/, "");
 export class ActivityParser {
   readonly events: Ev[] = [];
   private readonly open = new Map<string, Ev>();
+  /** ADR 0045: user messages claude replayed (the brief first), and whether its next text answers the person. */
+  private replays = 0;
+  private answering = false;
   /** Absolute path prefixes shown relative (the job's worktree, the repo). */
   private readonly roots: string[];
   constructor(roots: string[] = []) {
@@ -142,9 +149,15 @@ export class ActivityParser {
     const c = e.message?.content;
     if (e.type === "assistant" && Array.isArray(c)) {
       for (const b of c) {
-        if (b.type === "text" && b.text?.trim()) this.push({ c: "think", t: clip(plain(firstLine(b.text)), 200), at });
+        if (b.type === "text" && b.text?.trim() && this.answering) {
+          this.answering = false;
+          this.push({ c: "say", t: clip(b.text.trim(), 1200), at });
+        } else if (b.type === "text" && b.text?.trim()) this.push({ c: "think", t: clip(plain(firstLine(b.text)), 200), at });
         else if (b.type === "tool_use" && b.name) this.tool(b.id, b.name, b.input ?? {}, at);
       }
+    } else if (e.type === "user" && e.isReplay) {
+      // ADR 0045: the first is the brief; each after it a message from the person, which the agent answers next.
+      if (++this.replays > 1) this.answering = true;
     } else if (e.type === "user" && Array.isArray(c)) {
       for (const b of c) if (b.type === "tool_result") this.close(b.tool_use_id, at, !!b.is_error, textOf(b.content));
     } else if (e.item && (e.type === "item.started" || e.type === "item.completed")) this.codex(e.type, e.item, at);
