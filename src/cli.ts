@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 // `kitchen` entry point (ADR 0016). Runs in the repo it is started in (or --repo <dir>); started inside one of its
 // job worktrees (.worktrees/<job>), in the main checkout that owns them.
-import fs from "node:fs";
 import path from "node:path";
 import * as cmd from "./cli/commands.ts";
 import { quietOnEpipe } from "./cli/epipe.ts";
@@ -22,7 +21,7 @@ async function main(argv: string[]): Promise<number> {
     return name === undefined ? 2 : 0;
   }
   if (name === "--version" || name === "-v") {
-    console.log((JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, "..", "package.json"), "utf8")) as { version: string }).version);
+    console.log((await import("./version.ts")).KITCHEN_VERSION);
     return 0;
   }
   if (rest.includes("--help") || rest.includes("-h")) {
