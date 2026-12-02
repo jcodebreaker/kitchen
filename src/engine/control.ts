@@ -11,6 +11,8 @@
 // - remove: off the dashboard, any stage: a working lane is stopped (its agent's next tool call is refused by the
 //   guard hook, its result dropped), an unfinished job is rejected, its worktree removed; a merged job is only hidden.
 //   The folder and the branch stay: restore shows it again. Intake's checkout of the base goes too (ADR 0025 §1).
+// - ADR 0046, Sous-chef's verbs (its session sets KITCHEN_SOUS_CHEF, and each leaves a note on the job): note, restart
+//   (a quiet or crashed lane), overrule and hand-back (both only with the person's own words, --person).
 import fs from "node:fs";
 import path from "node:path";
 import { endGroup } from "../agents/session.ts";
@@ -35,7 +37,8 @@ import {
   STAGES,
   type Stage,
 } from "./machine.ts";
-import { addMessage, checkText, deliveryOf, type Message, type MessageKind } from "./messages.ts";
+import { addMessage, checkText, deliveryOf, type Message, type MessageKind, SOUS_CHEF } from "./messages.ts";
+import { addNote, type Note } from "./notes.ts";
 import { numOf } from "./refine.ts";
 import { realGh, refuseTarget } from "./staging.ts";
 import { createJob, findJob, intakeCheckoutOf, jobDirOf, shortTitle, updateJob, worktreeOf, writeAtomic } from "./store.ts";
@@ -83,6 +86,8 @@ export async function moveJob(
   });
   // ADR 0029 §5: every way out of a lane stops the job's app (done, rejected, needs-human, paused or stopped).
   if (LEFT_LANES.includes(to)) await (await import("../qa/app.ts")).appDown(repo, id).catch(() => {});
+  // ADR 0046 §6: the person hears of a job that waits on them from Kitchen itself, Sous-chef running or not.
+  if (to === "needs-human" || to === "needs-info") (await import("../sous-chef/notify.ts")).tellPerson(repo, j);
   return j;
 }
 const LEFT_LANES: readonly Stage[] = ["done", "rejected", "needs-human", "paused"];
@@ -249,7 +254,13 @@ export async function resume(repo: string, ref: string, out: Out): Promise<numbe
  * job's lane sessions (its key, or the open lane's name): a running Claude lane reads it after its current step; one
  * that ended (or a Codex lane) leaves it to the next agent, as without `to`.
  */
-export async function steer(repo: string, ref: string, text: string, out: Out, o: { to?: string } = {}): Promise<{ code: number; message?: Message }> {
+export async function steer(
+  repo: string,
+  ref: string,
+  text: string,
+  out: Out,
+  o: { to?: string; note?: string } = {},
+): Promise<{ code: number; message?: Message }> {
   const job = findJob(repo, ref);
   const to = o.to === undefined ? undefined : o.to === job.running?.lane ? job.running.key : o.to;
   if (to !== undefined && !job.agentRuns.some((r) => r.key === to)) {
@@ -269,8 +280,12 @@ export async function steer(repo: string, ref: string, text: string, out: Out, o
     out(`${job.id}  is ${job.stage}: ${job.stage === "done" || job.stage === "ready" ? `follow up with kitchen feedback ${job.id} "…"` : "nothing to steer"}`);
     return { code: 1 };
   }
-  const message = await addMessage(jobDirOf(repo, job.id), { kind: "steer", text: t.text, stage: job.stage, to });
-  appendLedger(repo, { job: job.id, stage: job.stage, round: job.round, event: "steer", key: `${job.id}/steer/${message.id}` });
+  // ADR 0046: Sous-chef's directions are its own (who), and leave a note on the job.
+  const who = bySousChef() ? "sous-chef" : "you";
+  const message = await addMessage(jobDirOf(repo, job.id), { kind: "steer", text: t.text, stage: job.stage, to, who });
+  appendLedger(repo, { job: job.id, stage: job.stage, round: job.round, event: "steer", key: `${job.id}/steer/${message.id}`, detail: { who } });
+  if (who === "sous-chef")
+    await sousNote(repo, job.id, o.note ?? `Told the ${job.running && to === job.running.key ? `${job.running.lane} agent` : "next agent"}: "${t.text}"`);
   out(
     `${job.id}  ${message.id} sent: ${
       job.stage === "paused"
@@ -504,4 +519,210 @@ async function closePr(repo: string, id: string, why: "rejected" | "removed"): P
     ...(r.code ? {} : { pr: { ...pr, state: "closed" as const, closedBy: "kitchen" as const } }),
   }));
   return r.code ? `; couldn't close PR #${pr.number}: ${r.stderr.trim().split("\n").pop()}` : `; PR #${pr.number} closed on GitHub`;
+}
+
+/** ADR 0046: Sous-chef's session runs Kitchen's verbs with KITCHEN_SOUS_CHEF set: what they do is Sous-chef's. */
+export const bySousChef = () => process.env.KITCHEN_SOUS_CHEF === "1";
+
+/** ADR 0046: a note of Sous-chef's on the job (each of its actions leaves one). */
+async function sousNote(repo: string, id: string, what: string, ask = false): Promise<Note> {
+  return addNote(jobDirOf(repo, id), { who: "sous-chef", what, ask });
+}
+
+/**
+ * `kitchen note <id> "<text>" [--ask]`: a note on the job, Sous-chef's when its session writes it (else the person's).
+ * `--ask`: Sous-chef's question for the person: the job shows in Needs you with it, and the person is notified.
+ */
+export async function note(repo: string, ref: string, text: string, out: Out, o: { ask?: boolean } = {}): Promise<number> {
+  const job = findJob(repo, ref);
+  const who = bySousChef() ? "sous-chef" : "you";
+  if (o.ask && who !== "sous-chef") {
+    out(`${job.id}  not noted: --ask is Sous-chef's question for you (its session asks with it)`);
+    return 1;
+  }
+  let n: Note;
+  try {
+    n = await addNote(jobDirOf(repo, job.id), { who, what: text, ask: o.ask });
+  } catch (e) {
+    out(`${job.id}  not noted: ${(e as Error).message}`);
+    return 1;
+  }
+  if (o.ask) (await import("../sous-chef/notify.ts")).tellPerson(repo, findJob(repo, job.id));
+  out(`${job.id}  ${o.ask ? "asked the person" : "note"} ${n.id}: ${n.what.split("\n")[0].slice(0, 120)}`);
+  return 0;
+}
+
+/**
+ * `kitchen job restart <id>` (ADR 0046 §3): a lane that went quiet (its process lives, no new step for 10 minutes) or
+ * crashed (its process is gone with no result), or one opened by hand and left: its lane is closed without a try spent
+ * and its session ended; the next wave starts it again from its checkout (a builder's commits and files stay). A lane
+ * still working, or one whose agent finished and waits for its finish, is refused.
+ */
+export async function restart(repo: string, ref: string, out: Out, o: { note?: string; now?: number } = {}): Promise<number> {
+  const job = findJob(repo, ref);
+  const { laneHealth } = await import("../sous-chef/events.ts");
+  const h = laneHealth(repo, job, o.now ?? Date.now());
+  if (!h) {
+    out(`${job.id}  has no lane open (${stateWords(job)})${isActive(job.stage) ? ": kitchen run --wake starts the queue" : ""}`);
+    return 1;
+  }
+  const min = Math.round(h.quietMs / 60_000);
+  if (h.state === "working" || h.state === "pending" || h.state === "ended") {
+    out(
+      `${job.id}  not restarted: the ${h.lane} agent ${
+        h.state === "working"
+          ? `is working (its last step ${min} min ago)`
+          : h.state === "pending"
+            ? "is starting"
+            : "finished; kitchen run finishes its lane (kitchen run --wake when none runs)"
+      }`,
+    );
+    return 1;
+  }
+  const why =
+    h.state === "quiet" ? `no new step for ${min} min` : h.state === "crashed" ? "its process ended without a result" : "no session of Kitchen's works it";
+  const now = new Date().toISOString();
+  let closed = false;
+  await updateJob(repo, job.id, (j) => {
+    if (j.running?.key !== h.key) return undefined;
+    const r = j.agentRuns.find((x) => x.key === h.key);
+    if (r && !r.end) Object.assign(r, { end: now, ok: false, line: `restarted: ${why}` });
+    j.running = null;
+    closed = true;
+    return j;
+  });
+  if (!closed) {
+    out(`${job.id}  not restarted: its lane changed meanwhile`);
+    return 1;
+  }
+  // The lane's app (QA, the merge check) and its session go; `kitchen run` drops what that session says.
+  await (await import("../qa/app.ts")).appDown(repo, job.id).catch(() => {});
+  await endLane(job, out);
+  appendLedger(repo, {
+    job: job.id,
+    stage: job.stage,
+    round: job.round,
+    event: "restart",
+    key: `${job.id}/restart/${now}`,
+    detail: { lane: h.lane, why, who: bySousChef() ? "sous-chef" : "you" },
+  });
+  if (bySousChef())
+    await sousNote(
+      repo,
+      job.id,
+      o.note ??
+        `The ${h.lane} agent made ${h.state === "quiet" ? `no new step for ${min} minutes` : "no result before its process ended"}. I restarted it; it picks up from its checkout.`,
+    );
+  out(`${job.id}  ${h.lane} agent restarted (${why}): the next wave starts it again from its checkout`);
+  return 0;
+}
+
+/** The review findings a job's reviews blocked on so far, by their RV id (ADR 0044), the one in the last review too. */
+async function blockedFindings(repo: string, job: Job): Promise<string[]> {
+  const { reviewChecks } = await import("./lanes.ts");
+  return reviewChecks(jobDirOf(repo, job.id), job.round + 1).map((c) => c.id);
+}
+
+/**
+ * `kitchen job overrule <id> --finding <RV id> --person "<their words>"` (ADR 0046 §4): the person lets through work
+ * review blocked on that finding. Refused without the person's words. Recorded on the job (QA stops checking it, and
+ * the build, QA and review briefs quote the person's words as a steer). A job waiting for the person after its review
+ * blocked, with every finding of that review now overruled, goes on as if the review had passed.
+ */
+export async function overrule(repo: string, ref: string, finding: string | undefined, person: string | undefined, out: Out): Promise<number> {
+  const job = findJob(repo, ref);
+  const words = person?.trim() ?? "";
+  if (!words) {
+    out(`${job.id}  not overruled: overruling review is the person's call. Ask them, then pass their own words: --person "<what they said>"`);
+    return 1;
+  }
+  if (!finding?.trim()) {
+    out(`${job.id}  not overruled: say which finding, --finding <RV id> (kitchen job show ${numOf(job.id)} --json)`);
+    return 1;
+  }
+  const want = finding.trim().toUpperCase();
+  const ids = await blockedFindings(repo, job);
+  if (!ids.includes(want)) {
+    out(`${job.id}  not overruled: ${want} is none of its open review findings (${ids.join(", ") || "none"})`);
+    return 1;
+  }
+  const at = new Date().toISOString();
+  await updateJob(repo, job.id, (j) => ({ ...j, overruled: [...(j.overruled ?? []), { finding: want, person: words, at }] }));
+  // The person's words reach build, QA and review (personSaid), and the agent working now if it takes live input.
+  const live = job.running?.session?.live && !job.running.session.ended ? job.running.key : undefined;
+  await addMessage(jobDirOf(repo, job.id), {
+    kind: "steer",
+    text: `Review finding ${want} is overruled by the person: "${words}". Don't work on it, don't check for it, don't block on it.`,
+    stage: job.stage,
+    to: live,
+  });
+  appendLedger(repo, {
+    job: job.id,
+    stage: job.stage,
+    round: job.round,
+    event: "overrule",
+    key: `${job.id}/overrule/${want}/${at}`,
+    detail: { person: words },
+  });
+  if (bySousChef()) await sousNote(repo, job.id, `You let ${want} through: "${words}".`);
+  // Waiting for the person after the review that blocked: once nothing it blocked on is left, it goes on.
+  const left = (await blockedFindings(repo, findJob(repo, job.id))).length;
+  if (job.stage === "needs-human" && job.escalatedFrom === "review" && !left) {
+    await moveJob(repo, job.id, "review", { who: "person", reason: "review overruled by the person" });
+    const f = await (await import("./jobs.ts")).letThrough(repo, job.id);
+    out(`${job.id}  ${want} overruled ("${words}"): ${"refused" in f ? `review runs again (${f.refused})` : f.line.replace(`${job.id}  `, "")}`);
+    return 0;
+  }
+  out(`${job.id}  ${want} overruled ("${words}"): QA no longer checks it and review won't block on it again${left ? ` (still open: ${left})` : ""}`);
+  return 0;
+}
+
+/**
+ * `kitchen job hand-back <id> --person "<their words>"` (ADR 0046 §4): Kitchen gives up on the job and hands it to the
+ * person: a lane working on it is stopped, and the job waits in Needs you with their words. Refused without them.
+ */
+export async function handBack(repo: string, ref: string, person: string | undefined, out: Out): Promise<number> {
+  const job = findJob(repo, ref);
+  const words = person?.trim() ?? "";
+  if (!words) {
+    out(`${job.id}  not handed back: giving up on a job is the person's call. Ask them, then pass their own words: --person "<what they said>"`);
+    return 1;
+  }
+  if (job.stage === "done" || job.stage === "rejected" || job.stage === "needs-info" || job.stage === "paused") {
+    out(`${job.id}  is ${stateWords(job)}: ${job.stage === "done" || job.stage === "rejected" ? "nothing to hand back" : "it waits for the person already"}`);
+    return 1;
+  }
+  if (job.stage !== "needs-human") {
+    await clearControl(repo, job.id);
+    await moveJob(repo, job.id, "needs-human", { who: "person", reason: `handed back to you: "${words}"` });
+    await endLane(job, out);
+  }
+  appendLedger(repo, {
+    job: job.id,
+    stage: job.stage,
+    round: job.round,
+    event: "hand-back",
+    key: `${job.id}/hand-back/${new Date().toISOString()}`,
+    detail: { person: words },
+  });
+  if (bySousChef()) await sousNote(repo, job.id, `Handed ${numOf(job.id)} back to you: "${words}".`);
+  out(`${job.id}  handed back to the person${job.running ? ` (the ${job.running.lane} agent was stopped)` : ""}: it waits in Needs you`);
+  return 0;
+}
+
+/**
+ * ADR 0046 §6: the person's answer to Sous-chef from the dashboard (its question on the job, or a ticket it refines with
+ * them): on the job's thread, `to: "sous-chef"`; Sous-chef's host hands it over as an event. No lane reads it.
+ */
+export async function tellSousChef(repo: string, ref: string, text: string, out: Out): Promise<number> {
+  const job = findJob(repo, ref);
+  const t = checkText(text);
+  if ("refused" in t) {
+    out(`${job.id}  not sent: ${t.refused}`);
+    return 1;
+  }
+  const m = await addMessage(jobDirOf(repo, job.id), { kind: "answer", text: t.text, stage: job.stage, to: SOUS_CHEF });
+  const { sousChefStatus } = await import("../sous-chef/status.ts");
+  out(`${job.id}  ${m.id} sent to Sous-chef: ${sousChefStatus().running ? "it reads it now" : "it reads it when it starts (kitchen sous-chef)"}`);
+  return 0;
 }

@@ -37,7 +37,7 @@ const Profile = z
   .partial()
   .strict();
 
-const DEFAULT_MODELS: Record<Tool, Record<ModelTier, string>> = {
+export const DEFAULT_MODELS: Record<Tool, Record<ModelTier, string>> = {
   claude: { strong: "opus", medium: "sonnet", cheap: "haiku" },
   codex: { strong: "gpt-5.6-terra", medium: "gpt-5.6-terra", cheap: "gpt-5.6-luna" },
 };

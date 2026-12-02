@@ -324,7 +324,7 @@ async function lane(repo: string, cfg: Config, s: Started, st: State, o: { grace
   const live = codex
     ? undefined
     : new LiveInput(s.prompt, {
-        unread: () => unreadTo(dir, key).map((m) => ({ id: m.id, text: liveText(m.text) })),
+        unread: () => unreadTo(dir, key).map((m) => ({ id: m.id, text: liveText(m.text, m.who) })),
         read: async (id) => {
           await markRead(dir, [id], `${s.lane} agent`, "live");
           out(`${job.id}  ${s.lane} agent read your message ${id}`);
@@ -416,9 +416,12 @@ async function lane(repo: string, cfg: Config, s: Started, st: State, o: { grace
       appendLedger(repo, { job: job.id, stage: s.lane, round: job.round, event: "session", key: `${key}/session`, detail: { tokens } });
     await opened;
     await Promise.all([new Promise((res) => log.end(res)), act ? new Promise((res) => act.end(res)) : null]);
-    // ADR 0030 §3: the person stopped or removed the job (kitchen stop, remove): that ended the session, not the agent.
-    if (findJob(repo, job.id).running?.key !== key) {
-      out(`${job.id}  ${s.lane} agent stopped by the person`);
+    // ADR 0030 §3: the person stopped or removed the job (kitchen stop, remove), or ADR 0046 restarted its lane
+    // (kitchen job restart): that ended the session, not the agent.
+    const now = findJob(repo, job.id);
+    if (now.running?.key !== key) {
+      const why = now.agentRuns.find((x) => x.key === key)?.line;
+      out(`${job.id}  ${s.lane} agent ${why?.startsWith("restarted") ? `${why}; the next wave starts it again` : "stopped by the person"}`);
       return;
     }
     if (r.error) {
@@ -609,7 +612,7 @@ export async function schedule(repo: string, o: { maxUsd?: number; graceMs?: num
             out("kitchen run: nothing more can start in this run (kitchen status says why)");
             break;
           }
-          // Only lanes another orchestrator (an in-session /kitchen run) works on: look again shortly.
+          // Only lanes another orchestrator works on: look again shortly.
           await new Promise((res) => setTimeout(res, o.pollMs ?? POLL_MS));
           continue;
         }

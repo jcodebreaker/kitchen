@@ -250,6 +250,11 @@ export type Job = {
   verified?: { words: string; head: string; at: string };
   /** When the person promoted it (`kitchen promote`): Review → merge check → merge into its target. */
   promoted?: string;
+  /**
+   * ADR 0046 §4: review findings the person let through (`kitchen job overrule`), each with their own words: QA no
+   * longer checks them and later reviews don't block on them again.
+   */
+  overruled?: { finding: string; person: string; at: string }[];
   /** Side effects done once (a PR opened): keys. */
   filed: string[];
   startedAt: string;

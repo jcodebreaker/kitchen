@@ -10,7 +10,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { EXPLORE_MINUTES, KINDS, type Kind, REFINE_REASONS, type RefineReason, type Risk } from "./machine.ts";
-import { roundDir } from "./store.ts";
+import { readJobAt, roundDir } from "./store.ts";
 
 export const CHECK_KINDS = ["page", "http", "test", "cmd"] as const;
 export type CheckKind = (typeof CHECK_KINDS)[number];
@@ -563,11 +563,16 @@ export function readReview(jobDir: string, round: number): Review | { refused: s
 export type ReviewCheck = { id: string; round: number; at?: string; why: string };
 /**
  * ADR 0044: every blocking finding of every review before `round`, read from the review.json files (nothing stored),
- * as `RV<round>-<finding id>`. The list only grows. A finding that blocks again under its old RV id stays one check;
+ * as `RV<round>-<finding id>`, less those the person overruled (ADR 0046). The list only grows. A finding that blocks again under its old RV id stays one check;
  * two in one review that read as the same id get a suffix (`RV1-F1-2`).
  */
 export function reviewChecks(jobDir: string, round: number): ReviewCheck[] {
   const out = new Map<string, ReviewCheck>();
+  // ADR 0046 §4: a finding the person overruled is no check any more.
+  let overruled = new Set<string>();
+  try {
+    overruled = new Set((readJobAt(jobDir).overruled ?? []).map((o) => o.finding));
+  } catch {}
   for (let r = 1; r < round; r++) {
     const rv = readReview(jobDir, r);
     if (!("findings" in rv) || rv.verdict !== "BLOCKING") continue;
@@ -585,7 +590,7 @@ export function reviewChecks(jobDir: string, round: number): ReviewCheck[] {
       out.set(id, { id, round: out.get(id)?.round ?? r, ...(f.at ? { at: f.at } : {}), why: f.why });
     }
   }
-  return [...out.values()];
+  return [...out.values()].filter((c) => !overruled.has(c.id));
 }
 
 /** A lane's last words: claude's result text, codex's last agent message or failure. Pure. */
