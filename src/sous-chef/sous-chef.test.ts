@@ -6,6 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, test } from "vitest";
+import { buildId, ownKitchenDir } from "../agents/own-kitchen.ts";
 import { handBack, heardIn, overrule, RESTART_LIMIT, restart } from "../engine/control.ts";
 import { type Job, streamId } from "../engine/machine.ts";
 import { createJob, createStream, findJob, jobDirOf, updateJob } from "../engine/store.ts";
@@ -229,14 +230,16 @@ test("Sous-chef's session never starts a run the person stopped; a --stop with n
   assert.ok(!fs.existsSync(stoppedFile(idle.repo)), "nothing was stopped");
 });
 
-test("a run Sous-chef starts is no Sous-chef: its marker and its kitchen shim stay behind", () => {
+test("a run Sous-chef starts is no Sous-chef: its marker stays behind, this build's kitchen shim stays on PATH (ADR 0049)", () => {
+  const shim = ownKitchenDir();
   const e = withoutSousChef({
     KITCHEN_SOUS_CHEF: "1",
     KITCHEN_SOUS_CHEF_WRITABLE: "/h",
-    PATH: ["/h/.kitchen/sous-chef/bin", "/usr/bin"].join(path.delimiter),
+    PATH: [shim, "/usr/bin"].join(path.delimiter),
+    KITCHEN_BUILD: buildId(),
     HOME: "/h",
   });
-  assert.deepEqual(e, { PATH: "/usr/bin", HOME: "/h" });
+  assert.deepEqual(e, { PATH: [shim, "/usr/bin"].join(path.delimiter), KITCHEN_BUILD: buildId(), HOME: "/h" });
 });
 
 test("the heartbeat says when Sous-chef is woken and takes no turn", () => {

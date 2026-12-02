@@ -17,6 +17,7 @@ import { findJob, jobDirOf, listJobs, roundDir, updateJob } from "../engine/stor
 import { appendLedger } from "../ledger/append.ts";
 import { processStart, unconfirmed } from "../lock.ts";
 import { appDown } from "../qa/app.ts";
+import { staleWatch } from "../version.ts";
 import { markStopped, type Out, scrubbedEnv, sessionCost } from "./orchestrator.ts";
 
 /**
@@ -531,10 +532,19 @@ export async function schedule(repo: string, o: { maxUsd?: number; graceMs?: num
   /** Starts refused in this run, with the job as it was: not asked again until it changes (it would loop). */
   const refused = new Map<string, string>();
   let spentSaid = false;
+  // ADR 0049: Kitchen upgraded or rebuilt under the run, said once (an upgraded Kitchen's commands refuse in its lanes).
+  const stale = staleWatch();
+  let staleSaid = false;
   try {
     await settleLeftovers(repo, st, out);
     let first = true;
     for (;;) {
+      if (!staleSaid && stale()) {
+        staleSaid = true;
+        out(
+          "kitchen run: Kitchen changed on disk under this run (an upgrade or a rebuild): stop the run and start it again (kitchen run --stop, then kitchen run)",
+        );
+      }
       if (!st.stopping && !st.failed) {
         const plan = await next(repo, { restartStranded: first, by: "run" });
         first = false;

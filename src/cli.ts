@@ -214,6 +214,12 @@ async function main(argv: string[]): Promise<number> {
     console.log(`usage: ${h}`);
     return 0;
   }
+  // ADR 0049: inside a lane, only the Kitchen that started it acts.
+  const foreign = (await import("./agents/own-kitchen.ts")).foreignBuild();
+  if (foreign) {
+    console.error(`kitchen: ${foreign}`);
+    return 2;
+  }
   const { INBOX_FLAGS } = await import("./inbox/cli.ts");
   const f = parse(rest, [
     "repo",
@@ -398,7 +404,7 @@ async function main(argv: string[]): Promise<number> {
     case "sous-chef": {
       const host = await import("./sous-chef/host.ts");
       if (f.flags.has("--status")) return host.status(out);
-      return host.sousChef({ model: v("model"), cli: import.meta.filename }, out);
+      return host.sousChef({ model: v("model") }, out);
     }
     case "pause":
       return control.pause(repo, need(0, "<id>"), out);

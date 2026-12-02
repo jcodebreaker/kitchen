@@ -8,6 +8,7 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { installOwnKitchen, withOwnKitchen } from "../agents/own-kitchen.ts";
 import { endGroup } from "../agents/session.ts";
 import { type Config, loadConfig } from "../config.ts";
 import { kitchenDir, listJobs, writeAtomic } from "../engine/store.ts";
@@ -39,14 +40,13 @@ export function markStopped(repo: string): void {
   } catch {}
 }
 
-/** ADR 0046: what a run started from Sous-chef's session must not inherit: its marker and its `kitchen` shim. */
+/**
+ * ADR 0046: what a run started from Sous-chef's session must not inherit: its marker. ADR 0049: the `kitchen` shim on
+ * its PATH is this build's, the one every session gets, so it stays.
+ */
 export function withoutSousChef(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const e = { ...env };
   for (const k of ["KITCHEN_SOUS_CHEF", "KITCHEN_SOUS_CHEF_WRITABLE", "KITCHEN_SOUS_CHEF_REPOS", "KITCHEN_SOUS_CHEF_SAID"]) delete e[k];
-  if (e.PATH)
-    e.PATH = e.PATH.split(path.delimiter)
-      .filter((d) => !/[\\/]sous-chef[\\/]bin$/.test(d))
-      .join(path.delimiter);
   return e;
 }
 export const runLog = (repo: string) => path.join(kitchenDir(repo), "run.log");
@@ -104,8 +104,9 @@ export function liveRun(repo: string): RunInfo | null {
 export function scrubbedEnv(parent: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const env = withoutSousChef(parent);
   for (const k of SCRUBBED) delete env[k];
-  // A session Kitchen started: a `kitchen run` inside it refuses, and a verb inside it wakes no other run.
-  return { ...env, KITCHEN_ORCHESTRATOR: "1" };
+  // A session Kitchen started: a `kitchen run` inside it refuses, and a verb inside it wakes no other run. ADR 0049:
+  // its `kitchen` is this build.
+  return withOwnKitchen({ ...env, KITCHEN_ORCHESTRATOR: "1" });
 }
 
 /** The session's spend, from its result line (what the dashboard's cost shows), or null. Pure. */
@@ -191,6 +192,9 @@ async function work(
     out(`kitchen run: ${no}. Nothing started.`);
     return 2;
   }
+  // ADR 0049: the lanes' `kitchen` is this build; without its shim they get the one on PATH, said here.
+  const own = installOwnKitchen();
+  if ("why" in own) out(`kitchen run: lanes get the kitchen on PATH, not this one (${own.why})`);
   // ADR 0033 §3 and ADR 0029 §4: what the project declares it needs (kitchen.yaml requires:) and the browser QA
   // uses, settled before any lane finds them missing; by the session itself, never in a detaching parent (a wake):
   // its output goes to the run's log. The browser is refused only when QA here needs it.

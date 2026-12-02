@@ -6,6 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, test } from "vitest";
+import { buildId, installOwnKitchen, OWN_CLI, ownKitchenDir } from "../agents/own-kitchen.ts";
 import { type LaneSetup, NO_SETUP } from "../agents/provider.ts";
 import { loadConfig, parseConfig } from "../config.ts";
 import { finishing } from "../dashboard/data.ts";
@@ -26,6 +27,8 @@ afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
 // ADR 0041: hermetic: lanes read no Claude settings or codex config.toml of the person running the tests.
 process.env.CLAUDE_CONFIG_DIR = fs.mkdtempSync(path.join(root, "claude-"));
 process.env.CODEX_HOME = fs.mkdtempSync(path.join(root, "codex-"));
+// In-process code's KITCHEN_HOME: not the runs' (env() below), so no run's `kitchen` shim shows in a lane env here.
+process.env.KITCHEN_HOME = path.join(root, "inproc-home");
 const CLI = path.resolve(import.meta.dirname, "..", "cli.ts");
 const quiet = () => {};
 const g = (dir: string, ...args: string[]) =>
@@ -235,6 +238,40 @@ test("lane commands: claude -p with the lane's model and tools (no Agent), codex
   const e = scrubbedEnv({ GH_TOKEN: "g", GITHUB_TOKEN: "h", PATH: "/bin", ANTHROPIC_API_KEY: "k" });
   assert.deepEqual([e.GH_TOKEN, e.GITHUB_TOKEN, e.PATH, e.ANTHROPIC_API_KEY, e.KITCHEN_ORCHESTRATOR], [undefined, undefined, "/bin", "k", "1"]);
 });
+
+test("ADR 0049: a lane's `kitchen` is this build, first on PATH, whatever else PATH has; for claude and codex lanes", () => {
+  const home = process.env.KITCHEN_HOME;
+  process.env.KITCHEN_HOME = path.join(root, "own-home");
+  try {
+    sameLaneKitchen();
+  } finally {
+    process.env.KITCHEN_HOME = home;
+  }
+});
+
+function sameLaneKitchen() {
+  assert.equal(laneEnv(parseConfig("{}\n"), NO_SETUP, { PATH: "/bin" }).PATH, "/bin", "no shim written yet: PATH as it is");
+  assert.ok("dir" in installOwnKitchen());
+  // Another Kitchen on PATH, as a global install would be.
+  const other = path.join(root, "other-bin");
+  fs.mkdirSync(other, { recursive: true });
+  fs.writeFileSync(path.join(other, "kitchen"), "#!/bin/sh\necho other\n", { mode: 0o755 });
+  for (const tool of ["claude", "codex"]) {
+    const e = laneEnv(parseConfig(`agent: { tool: ${tool} }\n`), NO_SETUP, { PATH: [other, "/usr/bin", "/bin"].join(path.delimiter) });
+    const dirs = (e.PATH ?? "").split(path.delimiter);
+    assert.deepEqual(dirs, [ownKitchenDir(), other, "/usr/bin", "/bin"], "the shim first, once");
+    assert.equal(e.KITCHEN_BUILD, buildId());
+    assert.deepEqual(laneEnv(parseConfig("{}\n"), NO_SETUP, e).PATH, e.PATH, "a session's own sessions don't stack shims");
+    const which = execFileSync("sh", ["-c", "command -v kitchen"], { env: e, encoding: "utf8" }).trim();
+    assert.equal(which, path.join(ownKitchenDir(), "kitchen"));
+    assert.ok(fs.readFileSync(which, "utf8").includes(OWN_CLI), "the shim runs this build's CLI");
+    assert.equal(
+      execFileSync(which, ["--version"], { env: e, encoding: "utf8" }).trim(),
+      JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, "../../package.json"), "utf8")).version,
+    );
+    assert.equal(e.KITCHEN_CLI, fs.realpathSync(OWN_CLI));
+  }
+}
 
 test("ADR 0041: a clean lane keeps the person's provider: claude's sign-in helpers and settings env, codex's config.toml with its servers off", () => {
   const setup: LaneSetup = {

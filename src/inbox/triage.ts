@@ -6,6 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { claudeBin } from "../agents/find-bin.ts";
+import { installOwnKitchen } from "../agents/own-kitchen.ts";
 import { type ClaudeProvider, claudeLaneEnv, readClaudeProvider } from "../agents/provider.ts";
 import { claudeScope, runAgentSession } from "../agents/session.ts";
 import { type Config, loadConfig, modelFor } from "../config.ts";
@@ -169,6 +170,8 @@ export async function triage(repo: string, o: { items: string[]; progress: (text
   const key = `collect/${co?.id ?? now.toISOString()}`;
   appendLedger(repo, { job: "-", stage: "triage", round: 0, event: "triage", key: `${key}/start`, model: modelFor(cfg, "intake"), detail: { items: o.items } });
   const log = fs.createWriteStream(path.join(dir, "triage.jsonl"));
+  // ADR 0049: its `kitchen` is this build (without the shim, the one on PATH).
+  installOwnKitchen();
   // ADR 0029 §5: its own process group, ended after its final line.
   const r = await runAgentSession(argv, {
     cwd: co?.wt ?? repo,

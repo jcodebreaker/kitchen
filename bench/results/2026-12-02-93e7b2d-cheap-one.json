@@ -1,0 +1,93 @@
+{
+  "date": "2026-12-02",
+  "mode": "real",
+  "kitchen": "93e7b2d",
+  "preset": "cheap",
+  "arm": "one",
+  "models": {
+    "intake": "haiku",
+    "build": "sonnet",
+    "qa": "haiku",
+    "review": "haiku",
+    "regress": "haiku"
+  },
+  "fixture": "e-library",
+  "maxUsd": 10,
+  "summary": {
+    "tickets": 1,
+    "oraclePass": 0,
+    "merged": 0,
+    "needsYou": 1,
+    "rounds": 1,
+    "catchUps": 0,
+    "wallSecs": 109,
+    "runSecs": 107,
+    "usd": 0.1501,
+    "runExit": 0,
+    "timedOut": false,
+    "vacuousOracles": []
+  },
+  "tickets": [
+    {
+      "key": "reports",
+      "kind": "feature",
+      "job": "001-librarians-need-reports",
+      "expect": "merged (as work streams, one builder, or every slice, by arm)",
+      "oracle": "FAIL",
+      "note": "GET /reports/summary as ben is not a 403; GET /reports/popular as ben is not a 403; GET /reports/members as ben is not a 403; the summary is {\"error\":\"not found\"}, want books 6, copies 8, members 3, on_loan 2, overdue 1; popular?limit=2 is {\"error\":\"not found\"}, want Middlemarch (2) then The Hobbit ",
+      "baseline": "FAIL",
+      "stage": "ready",
+      "merged": false,
+      "rounds": 1,
+      "catchUps": 0,
+      "lanes": [
+        "intake",
+        "build",
+        "qa",
+        "review"
+      ],
+      "usd": 0.1501,
+      "streams": 0,
+      "joinLanes": 0,
+      "secs": 106,
+      "buildSecs": 19,
+      "laneSecs": {
+        "intake": 32,
+        "build": 19,
+        "qa": 39,
+        "review": 15
+      }
+    }
+  ],
+  "lanes": [
+    {
+      "lane": "intake",
+      "model": "haiku",
+      "usd": 0.01047774,
+      "secs": 32,
+      "job": "001-librarians-need-reports"
+    },
+    {
+      "lane": "build",
+      "model": "sonnet",
+      "usd": 0.1198539,
+      "secs": 19,
+      "job": "001-librarians-need-reports"
+    },
+    {
+      "lane": "qa",
+      "model": "haiku",
+      "usd": 0.013004430000000003,
+      "secs": 39,
+      "job": "001-librarians-need-reports"
+    },
+    {
+      "lane": "review",
+      "model": "haiku",
+      "usd": 0.006741030000000001,
+      "secs": 15,
+      "job": "001-librarians-need-reports"
+    }
+  ],
+  "run": "kitchen-bench-cheap-one-4wnKxY"
+}
