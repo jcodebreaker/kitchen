@@ -108,6 +108,8 @@ test("intake: KIND check (criteria or EXPLORE), KEEP: no, and the old kinds as b
   assert.equal(checkWords({ pass: 4, total: 4, findings: 0 }), "Checked on staging · 4 of 4 pass");
   assert.equal(checkWords({ pass: 2, total: 4, findings: 2 }), "Found 2 problems");
   assert.equal(checkWords({ pass: 0, total: 0, findings: 1, explore: 20 }), "Found 1 problem");
+  assert.equal(checkWords({ pass: 4, total: 4, findings: 0, target: "release" }), "Checked on release · 4 of 4 pass");
+  assert.equal(checkWords({ pass: 0, total: 0, findings: 0, explore: 20, target: "release" }), "Checked on release · explored 20 min, no problems");
 });
 
 test("(a) a check that passes: intake → QA on staging's tip → done; no branch, staging unchanged, the words right", async () => {
@@ -157,6 +159,19 @@ test("(a) a check that passes: intake → QA on staging's tip → done; no branc
     ["check", "Checked on staging · 2 of 2 pass", 0, [], "done"],
   );
   assert.equal(listProposals(r).length, 0);
+});
+
+test("ADR 0026: a check into a named branch says it checked that branch, not staging", async () => {
+  const r = await repo();
+  g(r, "branch", "release", "staging");
+  await control.ticket(r, "check that app.txt still has three lines on release", quiet, { check: true, into: "release" });
+  const id = lastId(r);
+  await open(r, id, "intake");
+  fs.writeFileSync(intakeFile(jobDirOf(r, id)), CHECK(["app.txt has 3 lines"]));
+  assert.match((await fin(r, id)).line, /→ qa on release/);
+  const { f } = await checkQa(r, id, { verdict: "PASS", criteria: [{ id: "C1", result: "PASS", evidence: ["c1.txt"], note: "3" }] }, { "c1.txt": "3\n" });
+  assert.match(f.line, /check on release [0-9a-f]{7}: Checked on release · 1 of 1 pass → done/);
+  assert.equal(findJob(r, id).check?.result, "Checked on release · 1 of 1 pass");
 });
 
 test("(b) a check with 2 failures: done 'Found 2 problems', 2 proposals linked to the job; Run on one files a normal bug job", async () => {

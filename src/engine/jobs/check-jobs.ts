@@ -85,14 +85,21 @@ export async function refileChecks(repo: string): Promise<string[]> {
   return said;
 }
 
-/** Pure: a check's result words (ADR 0028 §4), as its card and Report say them. ADR 0033 §4: the tooling it waits for. */
-export function checkWords(o: { pass: number; total: number; findings: number; explore?: number; tooling?: string[] }): string {
+/**
+ * Pure: a check's result words (ADR 0028 §4), as its card and Report say them. ADR 0033 §4: the tooling it waits for.
+ * ADR 0026: `target`, the branch it checked when not staging.
+ */
+export function checkWords(o: { pass: number; total: number; findings: number; explore?: number; tooling?: string[]; target?: string }): string {
   const wait = o.tooling?.length ? ` · Waiting for tooling: ${o.tooling.join(", ")}` : "";
   if (o.findings) return `Found ${o.findings} problem${o.findings === 1 ? "" : "s"}${wait}`;
   if (wait) return wait.slice(3);
-  if (!o.total) return `Checked on staging · explored ${o.explore ?? 0} min, no problems`;
-  return `Checked on staging · ${o.pass} of ${o.total} pass`;
+  const on = o.target ?? "staging";
+  if (!o.total) return `Checked on ${on} · explored ${o.explore ?? 0} min, no problems`;
+  return `Checked on ${on} · ${o.pass} of ${o.total} pass`;
 }
+
+/** The target a check's words name: the branch when it isn't staging. */
+const wordsTarget = (cfg: Config, job: Job) => (targetOf(cfg, job) === cfg.staging.branch ? {} : { target: targetOf(cfg, job) });
 
 /** ADR 0033 §4: for a check filed again after its tooling merged, the earlier attempt, said in a repeat proposal. */
 function earlierTooling(repo: string, job: Job): string | undefined {
@@ -151,6 +158,7 @@ export async function closeCheck(repo: string, cfg: Config, job: Job, qa: QaVerd
     findings: problems,
     explore: job.check?.explore,
     tooling: words,
+    ...wordsTarget(cfg, job),
   });
   const outcome: JobCheck = {
     result,
