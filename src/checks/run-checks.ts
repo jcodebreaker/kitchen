@@ -86,12 +86,21 @@ export function runShell(
         process.kill(-(child.pid as number), "SIGKILL");
       } catch {}
     }, o.timeoutSec * 1000);
-    child.on("close", (code) => {
+    let done = false;
+    const end = (code: number | null) => {
+      if (done) return;
+      done = true;
       clearTimeout(timer);
       if (log) fs.appendFileSync(log, `${all.endsWith("\n") || !all ? "" : "\n"}[exit ${timedOut ? "timeout" : code}]\n\n`);
       const tail = all.trimEnd().split("\n").slice(-60).join("\n");
       resolve({ name: "", run: cmd, ok: !timedOut && code === 0, exit: timedOut ? null : code, secs: (Date.now() - t0) / 1000, tail, all });
+    };
+    // It couldn't start (its folder gone with a removed worktree): a failed run that says why, resolved once.
+    child.on("error", (e) => {
+      take(Buffer.from(`${e.message}${fs.existsSync(o.cwd) ? "" : ` (no folder ${o.cwd})`}\n`));
+      end(127);
     });
+    child.on("close", end);
   });
 }
 
