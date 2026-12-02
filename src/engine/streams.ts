@@ -7,7 +7,7 @@
 // Pure: parseStreams, filesOverlap, streamBrief, joinBrief. The rest reads and writes the repo.
 import fs from "node:fs";
 import path from "node:path";
-import { branchExists, commitArgs, git, revParse } from "./git.ts";
+import { abortMerge, branchExists, commitArgs, git, unmergedFiles } from "./git.ts";
 import { matchPath } from "./lanes.ts";
 import { JOIN_LIMIT, type Job, streamId } from "./machine.ts";
 import { dropTrial } from "./staging.ts";
@@ -276,7 +276,7 @@ export async function mergeStreams(repo: string, job: Job, streams: Job[]): Prom
       merged.push(n);
       continue;
     }
-    if (await revParse(wt, "MERGE_HEAD")) await git(wt, ["merge", "--abort"], { allowFail: true });
+    await abortMerge(wt);
     failed.push(c);
   }
   const first = failed[0];
@@ -285,9 +285,9 @@ export async function mergeStreams(repo: string, job: Job, streams: Job[]): Prom
   const n = first.stream?.n ?? 0;
   // The others merged since, so this one went in after all.
   if (!r.code) return { merged: [...merged, n], conflict: null, pending: failed.slice(1).map((c) => c.stream?.n ?? 0) };
-  const files = (await git(wt, ["diff", "--name-only", "--diff-filter=U"], { allowFail: true })).stdout.split("\n").filter(Boolean);
+  const files = await unmergedFiles(wt);
   if (!files.length) {
-    if (await revParse(wt, "MERGE_HEAD")) await git(wt, ["merge", "--abort"], { allowFail: true });
+    await abortMerge(wt);
     throw new Error(`could not merge ${first.branch} into ${job.branch}: ${(r.stderr || r.stdout).trim().split("\n").pop()}`);
   }
   return { merged, conflict: { n, name: first.stream?.name ?? "", branch: first.branch, files }, pending: failed.slice(1).map((c) => c.stream?.n ?? 0) };
