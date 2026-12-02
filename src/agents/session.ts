@@ -116,7 +116,7 @@ export class LiveInput {
 
   private write(uuid: string, text: string): boolean {
     if (!this.stdin || this.closed) return false;
-    this.stdin.write(`${JSON.stringify({ type: "user", message: { role: "user", content: text }, parent_tool_use_id: null, session_id: "", uuid })}\n`);
+    this.stdin.write(`${JSON.stringify({ type: "user", message: { role: "user", content: text }, uuid })}\n`);
     return true;
   }
 

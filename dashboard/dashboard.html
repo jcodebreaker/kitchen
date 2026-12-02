@@ -1327,11 +1327,13 @@ function runHTML(j,s,r,last){
   return `<button type="button" class="strm" data-act="conv" data-key="${esc(r.key)}" title="Open ${esc(r.nm)}'s conversation"><span>${ic}</span><span><span class="nm">${esc(r.nm)}${s.round>1?" · round "+s.round:""}<i>${esc(r.who)}</i></span><span class="ln${ln.live?" shim":""}${end==="bad"?" bad":""}" data-run="${esc(r.key)}">${esc(ln.t)}</span></span><span class="du mono num">${du}</span><span class="go">${I.go}</span></button>${r.you.map(m=>`<div class="yourmsg">You: <b>${esc(m.t)}</b></div>`).join("")}`;
 }
 function pathHTML(j,s,i,n){
-  const last=i===n-1;
-  return s.runs.map((r,k)=>runHTML(j,s,r,k===s.runs.length-1)).join("")
+  const last=i===n-1,t0=s.runs[0].start,pre=s.evs.filter(e=>e.at&&e.at<t0);
+  /* Kitchen's lines from before the first agent started ("Filed by you") above the rows; the rest below them. */
+  return (pre.length?`<div class="evs">${pre.map(e=>evHTML(e)).join("")}</div>`:"")
+    +s.runs.map((r,k)=>runHTML(j,s,r,k===s.runs.length-1)).join("")
     +(s.sk&&s.sk.length?`<div class="sgsk" title="Skills quoted into this step's prompt">${s.sk.map(n=>`<span class="mono" title="${esc(n)}">${esc(n.split(":").pop())}</span>`).join("")}</div>`:"")
     +(last&&j.checking?`<div class="sgsum ckr" id="segck">${ckPanel(j)}</div>`:"")
-    +(s.evs.length?`<div class="evs" ${last?'id="evs"':""}>${s.evs.map(e=>evHTML(e)).join("")}</div>`:"");
+    +(s.evs.length>pre.length?`<div class="evs" ${last?'id="evs"':""}>${s.evs.slice(pre.length).map(e=>evHTML(e)).join("")}</div>`:"");
 }
 function openConv(k){conv=k;renderPanel(true)}
 function closeConv(){conv=null;renderPanel(true)}
@@ -1346,7 +1348,7 @@ function convHTML(j,r){
 function convCmp(j,r){
   if(r.st!=="run"||j.state!=="run")return `<div class="closed">${esc(r.nm)} ${r.st==="run"?"isn't working now":"has finished"}. To say something about ${esc(j.num)}, go back: its next agent reads it.</div>`;
   const ph=`Ask ${r.nm} something, or steer it…`;
-  const hint=r.live?"Saved on the job. Something new becomes a new ticket":`Saved on the job: the next agent reads this (${r.nm} can't read messages while it works)`;
+  const hint=r.live?"Saved on the job. Something new becomes a new ticket":`Saved on the job: the next agent reads this${j.runnerOn&&!j.finishing?` (${r.nm} can't take messages while it works)`:""}`;
   return `<form class="cmp" data-cmp="${esc(j.id)}"><div class="chips">${["What are you doing right now?","Keep the diff minimal"].map(c=>`<button type="button" class="chip" data-act="chip" data-id="${esc(j.id)}">${esc(c)}</button>`).join("")}</div>
     <div class="box"><textarea rows="1" data-draft="${esc(j.id)}" data-where="conv" placeholder="${esc(ph)}" aria-label="${esc(ph)}" maxlength="4000">${esc(drafts[j.id]||"")}</textarea>
     <div class="cbar"><span class="hint">${esc(hint)}</span><span class="sp"></span><button class="send" type="submit" aria-label="Send" title="Send">${I.up}</button></div></div></form>`;
