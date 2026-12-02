@@ -5,7 +5,7 @@
 // itself is stopped (SIGTERM, SIGINT, SIGHUP: a closed terminal); then Kitchen re-raises the signal and exits too, so
 // Ctrl-C ends the whole command. Anything a lane agent started by hand (`npm run dev &`) goes with the group.
 // ADR 0045: a Claude lane takes live input (LiveInput): a result ends a turn, not the session; the grace starts once
-// its stdin closes.
+// its stdin closes. ADR 0046: Sous-chef's session keeps its stdin open for good (keepOpen): every event is a turn.
 import { type ChildProcessByStdio, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import type { Readable, Writable } from "node:stream";
@@ -95,6 +95,8 @@ export function replayOf(line: string): { uuid?: string; text: string } | null {
  */
 export class LiveInput {
   private stdin: NodeJS.WritableStream | null = null;
+  /** ADR 0046: a session that lives on between messages (Sous-chef's): a result never closes its stdin. */
+  private readonly keepOpen: boolean;
   /** Written and not yet replayed, by message id. */
   private readonly sent = new Map<string, { uuid: string; text: string }>();
   private readonly written = new Set<string>();
@@ -106,10 +108,11 @@ export class LiveInput {
   private readonly box: Mailbox;
   private readonly stallMs: number;
   private stall: NodeJS.Timeout | undefined;
-  constructor(first: string, box: Mailbox, o: { stallMs?: number } = {}) {
+  constructor(first: string, box: Mailbox, o: { stallMs?: number; keepOpen?: boolean } = {}) {
     this.first = first;
     this.box = box;
     this.stallMs = o.stallMs ?? LIVE_STALL_MS;
+    this.keepOpen = !!o.keepOpen;
   }
 
   /** Called once stdin is closed (done, an error result, or the session gone). */
@@ -144,6 +147,8 @@ export class LiveInput {
       this.sent.set(m.id, { uuid, text: m.text });
       this.idle = false;
     }
+    // ADR 0046: a session that lives on (Sous-chef's) never closes for being idle, nor for a stalled line.
+    if (this.keepOpen) return;
     if (this.idle && !this.sent.size) this.close();
     // Idle with a message written and not read: the session reads it at once as its next turn starts. Silence that
     // long means it never will (a line the CLI dropped): stdin closes, and the message waits for the next lane.
@@ -170,7 +175,7 @@ export class LiveInput {
     }
     if (!finalLine(l)) return;
     this.idle = true;
-    if (!finalOk(l)) this.close();
+    if (!finalOk(l) && !this.keepOpen) this.close();
     else this.deliver();
   }
 
