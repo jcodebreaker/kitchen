@@ -290,6 +290,7 @@ export async function mergeFailed(
       patch: (j) => delete j.drive,
     });
   return moveOn(repo, job, "ready", `${job.id}  review PASS, not merged: ${m.why} → ready`, {
+    who,
     patch: (j) => {
       j.held = `not merged: ${m.why}`;
       delete j.drive;
@@ -355,7 +356,8 @@ export async function finishRegress(repo: string, cfg: Config, job: Job): Promis
     return { id: job.id, from: "regress", to: null, line };
   }
   await dropDrive(repo, job);
-  return mergeFailed(repo, job, m, d.head);
+  // A person's yes carried by the trial merge stays theirs.
+  return mergeFailed(repo, job, { ...m, who: d.by === "person" ? "person" : "orchestrator" }, d.head);
 }
 
 /**

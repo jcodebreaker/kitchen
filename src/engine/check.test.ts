@@ -108,6 +108,8 @@ test("intake: KIND check (criteria or EXPLORE), KEEP: no, and the old kinds as b
   assert.equal(checkWords({ pass: 4, total: 4, findings: 0 }), "Checked on staging · 4 of 4 pass");
   assert.equal(checkWords({ pass: 2, total: 4, findings: 2 }), "Found 2 problems");
   assert.equal(checkWords({ pass: 0, total: 0, findings: 1, explore: 20 }), "Found 1 problem");
+  assert.equal(checkWords({ pass: 4, total: 4, findings: 0, target: "release" }), "Checked on release · 4 of 4 pass");
+  assert.equal(checkWords({ pass: 0, total: 0, findings: 0, explore: 20, target: "release" }), "Checked on release · explored 20 min, no problems");
 });
 
 test("(a) a check that passes: intake → QA on staging's tip → done; no branch, staging unchanged, the words right", async () => {
@@ -157,6 +159,19 @@ test("(a) a check that passes: intake → QA on staging's tip → done; no branc
     ["check", "Checked on staging · 2 of 2 pass", 0, [], "done"],
   );
   assert.equal(listProposals(r).length, 0);
+});
+
+test("ADR 0026: a check into a named branch says it checked that branch, not staging", async () => {
+  const r = await repo();
+  g(r, "branch", "release", "staging");
+  await control.ticket(r, "check that app.txt still has three lines on release", quiet, { check: true, into: "release" });
+  const id = lastId(r);
+  await open(r, id, "intake");
+  fs.writeFileSync(intakeFile(jobDirOf(r, id)), CHECK(["app.txt has 3 lines"]));
+  assert.match((await fin(r, id)).line, /→ qa on release/);
+  const { f } = await checkQa(r, id, { verdict: "PASS", criteria: [{ id: "C1", result: "PASS", evidence: ["c1.txt"], note: "3" }] }, { "c1.txt": "3\n" });
+  assert.match(f.line, /check on release [0-9a-f]{7}: Checked on release · 1 of 1 pass → done/);
+  assert.equal(findJob(r, id).check?.result, "Checked on release · 1 of 1 pass");
 });
 
 test("(b) a check with 2 failures: done 'Found 2 problems', 2 proposals linked to the job; Run on one files a normal bug job", async () => {
@@ -552,6 +567,33 @@ test("(h) KEEP: no ends Done, verified and not merged, its branch kept; promote 
   card = (await snapshot(r)).jobs.find((c) => c.id === id);
   assert.deepEqual([card?.promotable, card?.merged?.into], [false, "staging"]);
   assert.equal(await control.promote(r, id, quiet), 1, "promote only once");
+});
+
+test("(h) kitchen remove on a job verified and not merged: never said merged, its worktree goes, the branch stays", async () => {
+  const r = await repo();
+  const { id } = await intake(r, "a one-off harness", "DECISION: ACCEPT\nKIND: chore\nKEEP: no\nRISK: low\n\n- C1 (cmd): it runs\n");
+  const b = await open(r, id, "build");
+  fs.writeFileSync(path.join(b.cwd, "harness.sh"), "echo ok\n");
+  g(b.cwd, "add", "-A");
+  g(b.cwd, "commit", "-qm", "harness");
+  await fin(r, id);
+  await open(r, id, "qa");
+  const d = qaDir(jobDirOf(r, id), 1);
+  fs.writeFileSync(path.join(d, "c1.txt"), "ok\n");
+  fs.writeFileSync(
+    path.join(d, "verdict.json"),
+    JSON.stringify({ verdict: "PASS", criteria: [{ id: "C1", result: "PASS", evidence: ["c1.txt"], note: "ok" }] }),
+  );
+  assert.match((await fin(r, id)).line, /Verified · not merged/);
+  const j = findJob(r, id);
+  assert.ok(fs.existsSync(j.worktree));
+  const said: string[] = [];
+  assert.equal(await control.remove(r, id, (l) => said.push(l)), 0);
+  assert.doesNotMatch(said[0], /merged/);
+  assert.match(said[0], /removed, its worktree removed; kitchen restore/);
+  assert.ok(!fs.existsSync(j.worktree), "the worktree is gone");
+  assert.ok(g(r, "branch", "--list", j.branch), "the branch stays");
+  assert.deepEqual([findJob(r, id).stage, !!findJob(r, id).archived], ["done", true]);
 });
 
 test("(i) promote with staging.merge: pr opens a PR (stand-in gh), Kitchen never merges", async () => {

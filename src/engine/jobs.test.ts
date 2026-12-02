@@ -21,7 +21,7 @@ import type { Plan } from "./plan.ts";
 import { refine } from "./refine.ts";
 import { renderReport } from "./report.ts";
 import { ensureStaging } from "./staging.ts";
-import { findJob, jobDirOf } from "./store.ts";
+import { findJob, jobDirOf, updateJob } from "./store.ts";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "kitchen-jobs-"));
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -273,6 +273,25 @@ test("kitchen merge: refuses a job not held at Ready; a held one merges through 
   assert.equal(findJob(r, b).stage, "build");
   assert.equal(findJob(r, b).mergedBy, undefined);
   assert.equal(g(r, "show", "staging:app.txt"), "x\n".repeat(10).trim(), "staging kept the first job only");
+});
+
+test("a review whose branch is gone (no head recorded) is refused: nothing reviewed, nothing merged", async () => {
+  const r = await repo();
+  const a = await toBuild(r);
+  await build(r, a);
+  await qa(r, a, "PASS");
+  await open(r, a, "review");
+  const tip = g(r, "rev-parse", "staging");
+  await updateJob(r, a, (j) => {
+    if (j.running) delete j.running.head;
+    return j;
+  });
+  g(r, "update-ref", "-d", `refs/heads/${findJob(r, a).branch}`);
+  fs.writeFileSync(reviewFile(dirOf(r, a), 1), JSON.stringify({ summary: "ok", findings: [] }));
+  assert.match((await fin(r, a)).line, /review again \(try 2 of 3\): .* is gone/);
+  const j = findJob(r, a);
+  assert.deepEqual([j.stage, j.reviewed, j.running], ["review", undefined, null]);
+  assert.equal(g(r, "rev-parse", "staging"), tip);
 });
 
 test("a review whose branch moved is refused; a conflict with staging sends the job back to build", async () => {

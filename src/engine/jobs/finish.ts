@@ -282,11 +282,13 @@ async function finishReview(repo: string, cfg: Config, job: Job): Promise<Finish
       });
     return moveOn(repo, job, "build", `${job.id}  review BLOCKING ${ids.join(", ")} → build (round ${job.round + 1})`);
   }
+  // The branch went and no head was recorded at the start: nothing to merge.
+  if (!head) return refuseLane(repo, job, `${job.branch} is gone: nothing to merge`);
   // ADR 0022: the notes that didn't block go to the outer loop's inbox (Kitchen findings).
   await addFindings(repo, reviewFindings(job.id, job.round, rv.findings));
   // ADR 0018: a catch-up's review reads only what changed since this head.
-  await updateJob(repo, job.id, (j) => ({ ...j, reviewed: { head: head as string, round: j.round } }));
-  return mergeOrHold(repo, cfg, job, head as string);
+  await updateJob(repo, job.id, (j) => ({ ...j, reviewed: { head, round: j.round } }));
+  return mergeOrHold(repo, cfg, job, head);
 }
 
 /** What a QA PASS checked: the criteria, and the earlier review findings (ADR 0044) when there are any. Pure. */

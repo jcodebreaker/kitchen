@@ -9,6 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, test } from "vitest";
 import { loadConfig } from "../config.ts";
+import { readLedger } from "../ledger/append.ts";
 import { writeVerifySkill } from "../verify/skill.ts";
 import * as control from "./control.ts";
 import { failureOf } from "./diagnose.ts";
@@ -324,6 +325,30 @@ test("ADR 0043: qa.scope: ticket: QA's brief carries no recipes; review goes str
   const rep = fs.readFileSync(path.join(dirOf(r, id), "report.html"), "utf8");
   assert.match(rep, /ticket-only: features not driven \(kitchen\.yaml qa\.scope\): <code>search<\/code>/);
   assert.doesNotMatch(rep, /Features driven before the merge/);
+});
+
+test("a person's merge whose drive passes but can't land holds the job at Ready, the move recorded as the person's", async () => {
+  const r = await repo();
+  await withSearch(r);
+  const id = await toBuild(r, "sort the lines", INTAKE().replace("RISK: low", "RISK: high"));
+  await build(r, id, { "app.txt": "four\none\nthree\ntwo\n" });
+  await qa(r, id);
+  assert.match((await review(r, id)).line, /→ ready/);
+  const m = await mergeHeld(r, id);
+  assert.ok("line" in m, JSON.stringify(m));
+  assert.equal(findJob(r, id).drive?.by, "person");
+  // Staging gets checked out while the lane drives: Kitchen won't move it under a checkout.
+  const wt = path.join(root, `side${n}`);
+  g(r, "worktree", "add", "-q", wt, "staging");
+  const held = await regress(r, id, [{ id: "search", result: "PASS" }]);
+  g(r, "worktree", "remove", "--force", wt);
+  assert.ok("line" in held.f);
+  assert.match(held.f.line, /not merged: staging is checked out in .* → ready/);
+  assert.equal(findJob(r, id).stage, "ready");
+  const last = readLedger(r)
+    .filter((e) => e.job === id && e.event === "move")
+    .at(-1);
+  assert.deepEqual([last?.result, (last?.detail as { who?: string })?.who], ["ready", "person"]);
 });
 
 test("staging moves while the features are driven: Kitchen merges again and the lane drives the new merge", async () => {
