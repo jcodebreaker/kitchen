@@ -28,7 +28,7 @@ npm run bench -- --dry --repeat 2                   # the repeat and the median 
 | `--keep` | keep the run folder (the repo, `run.log`, `bench.log`, each oracle's log) |
 | `--timeout-min n` | stop the run (`kitchen run --stop`) after n minutes (default 120, `--dry` 10) |
 | `--large` | the three large tickets (below) instead of the ten; `--tickets` may also name them, alone or with the ten |
-| `--arm <a>` | how the large tickets run (ADR 0047): `streams` (default: intake may split them into work streams, `build.streams: on`), `one` (one builder each, `build.streams: off`), `slices` (each part filed as its own ticket, side by side, `build.streams: off`). The file name and the preset cell say the arm when it isn't `streams` (`cheap-slices`) |
+| `--arm <a>` | how the large tickets run (ADR 0047): `streams` (default: intake may split them into work streams, `build.streams: on`), `one` (one builder each, `build.streams: off`), `slices` (each part filed as its own ticket after the one it needs, `AFTER:`, `build.streams: off`: how a ticket is sliced today, so this arm is sequential by nature). The file name and the preset cell say the arm when it isn't `streams` (`cheap-slices`) |
 
 ## What a run does
 
@@ -96,7 +96,7 @@ Run each arm with the same preset and `--repeat 5`, and compare the medians (wal
 ```sh
 npm run bench -- --paid --large --repeat 5                 # streams
 npm run bench -- --paid --large --arm one --repeat 5       # one builder per ticket
-npm run bench -- --paid --large --arm slices --repeat 5    # the parts as separate tickets
+npm run bench -- --paid --large --arm slices --repeat 5    # the parts as separate tickets, each after the one it needs
 npm run bench -- --paid --tickets reservations,reports,fines,search,members-me,renew,healthz-version,returned-stuck,zero-copies,request-id --repeat 5   # a full queue, streams competing for parallel
 ```
 

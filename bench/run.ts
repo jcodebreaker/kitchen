@@ -23,7 +23,7 @@ import os from "node:os";
 import path from "node:path";
 import { aggregate, aggregateRow, oracleCell, perTicketCell, type RunResult, usdCell, wall } from "./aggregate.ts";
 import { BENCH_LANES, estimate, knownCosts, type LaneCost, ledgerCosts, PRESETS, presetModel, renderEstimate } from "./estimate.ts";
-import { ARMS, type Arm, isLarge, LARGE, sliceIntake, sliceText } from "./large.ts";
+import { ARMS, type Arm, isLarge, LARGE, sliceIntake, sliceOrder, sliceText } from "./large.ts";
 import { FIXTURE, TICKETS, type Ticket } from "./tickets.ts";
 import { laneSecs, stageSecs, ticketSecs } from "./timing.ts";
 
@@ -387,8 +387,14 @@ async function benchOnce(a: Args, sha: string): Promise<{ result: RunResult & { 
   };
   for (const t of a.tickets) {
     if (isLarge(t) && a.arm === "slices") {
-      slices[t.key] = t.parts.map((_, i) => fileTicket(sliceText(t, i + 1)));
-      for (const [i, id] of slices[t.key].entries()) dry[id] = { key: `${t.key}#${i + 1}`, intake: sliceIntake(t, i + 1) };
+      // Each slice after the one before it (AFTER:), so its criteria can be reached: the honest way to slice today.
+      slices[t.key] = [];
+      for (const n of sliceOrder(t)) {
+        const after = slices[t.key].at(-1)?.split("-")[0];
+        const id = fileTicket(sliceText(t, n, after));
+        dry[id] = { key: `${t.key}#${n}`, intake: sliceIntake(t, n, after) };
+        slices[t.key].push(id);
+      }
       ids[t.key] = slices[t.key][0];
       continue;
     }

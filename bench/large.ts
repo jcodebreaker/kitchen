@@ -4,7 +4,8 @@
 //
 //   streams  one ticket; intake may split it into work streams (build.streams: on, Kitchen's default)
 //   one      one ticket, one builder (build.streams: off)
-//   slices   the same parts filed as separate tickets that build side by side (build.streams: off): what works today
+//   slices   the same parts filed as separate tickets, each after the one it needs (AFTER:, build.streams: off): how a
+//            ticket is sliced today. Sequential by nature: a slice builds once the one before it merged
 //
 // Every arm is judged by the same oracle (bench/oracles/<key>.mjs) on the merged staging. `parts` are the streams the
 // `--dry` intake writes (and the slices the slices arm files); dry/large-ref.mjs holds each part's reference change.
@@ -24,14 +25,23 @@ const streamsIntake = (ps: Part[], contract: string) =>
     .map((p) => `### ${p.name}\nGOAL: ${p.goal}\nOWNS: ${p.owns.join(", ")}\n`)
     .join("\n")}\n### Contract\n${contract}\n`;
 
-/** The slices arm: part `n` of a large ticket as a ticket of its own, carrying the contract it shares with the others. */
-export const sliceText = (t: LargeTicket, n: number) => {
+/**
+ * The slices arm files a large ticket's parts in this order, each after the one before: part 1 is always the API that
+ * uses the others, so it goes last, and every slice's criteria can be reached once the slices before it merged.
+ */
+export const sliceOrder = (t: LargeTicket) => [...t.parts.keys()].map((i) => i + 1).sort((a, b) => Number(a === 1) - Number(b === 1));
+
+/**
+ * The slices arm: part `n` of a large ticket as a ticket of its own, carrying the contract it shares with the others,
+ * after the slice before it (`after`, its job number), as Kitchen files a ticket's later slices (ADR 0020).
+ */
+export const sliceText = (t: LargeTicket, n: number, after?: string) => {
   const p = t.parts[n - 1];
-  return `${p.goal}. This is part ${n} of ${t.parts.length} of a bigger change ("${t.text.split(/[.:]/)[0]}"); the other parts are built at the same time as their own tickets, so build only this part (${p.owns.join(", ")}) and code against this contract, word for word:\n\n${t.contract}`;
+  return `${p.goal}. This is part ${n} of ${t.parts.length} of a bigger change ("${t.text.split(/[.:]/)[0]}"), each part its own ticket: build only this part (${p.owns.join(", ")}) and code against this contract, word for word:\n\n${t.contract}${after ? `\n\nComes after job ${after}.` : ""}`;
 };
-/** What the `--dry` intake writes for a slice: this part's files and criteria, one builder. */
-export const sliceIntake = (t: LargeTicket, n: number) =>
-  `DECISION: ACCEPT\nKIND: feature\nRISK: low\nSURFACES: none\nFILES: ${t.parts[n - 1].owns.join(", ")}\n\n## Criteria\n${criteriaOf(t.parts[n - 1].criteria)}\n`;
+/** What the `--dry` intake writes for a slice: this part's files and criteria, one builder, after the slice before it. */
+export const sliceIntake = (t: LargeTicket, n: number, after?: string) =>
+  `DECISION: ACCEPT\nKIND: feature\nRISK: low\nSURFACES: none\nFILES: ${t.parts[n - 1].owns.join(", ")}${after ? `\nAFTER: ${after}` : ""}\n\n## Criteria\n${criteriaOf(t.parts[n - 1].criteria)}\n`;
 
 function large(o: { key: string; text: string; parts: Part[]; contract: string }): LargeTicket {
   return {
