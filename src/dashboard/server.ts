@@ -34,7 +34,7 @@ import { type Listing, listModels } from "../models/models.ts";
 import { KITCHEN_VERSION, staleWatch } from "../version.ts";
 import { act, BadRequest } from "./actions.ts";
 import { branchesOf } from "./branches.ts";
-import { snapshot } from "./data.ts";
+import { repoCounts, snapshot } from "./data.ts";
 import { detail, qaShot } from "./detail.ts";
 import { evidenceFile, inboxSnapshot } from "./inbox.ts";
 import { addRepo, kitchenHome, type RepoEntry, type RepoList, readRepos, shownPath } from "./repos.ts";
@@ -151,7 +151,7 @@ export function dashboardServer(
       let route = url.pathname;
       if (one === null) {
         const { repos, last } = list();
-        if (get && route === "/repos.json") return json(200, { repos: await Promise.all(repos.map(counts)), last, launch });
+        if (get && route === "/repos.json") return json(200, { repos: repos.map(counts), last, launch });
         const r = /^\/r\/([A-Za-z0-9._-]+)(\/.*)$/.exec(route);
         const e = r && repos.find((x) => x.key === r[1]);
         if (!r || !e) return send(404, "text/plain", "not found\n");
@@ -251,11 +251,9 @@ export function modelsListing(repo: string, now = Date.now()): Promise<Listing> 
   return l;
 }
 
-/** A repo's line in the switcher: needs you, running, jobs (the page's own counts, from the same snapshot). */
-async function counts(e: RepoEntry) {
-  const s = await snapshot(e.path);
-  const n = (st: string) => s.jobs.filter((j) => j.state === st && j.pausedBy !== "stop").length;
-  return { key: e.key, name: path.basename(e.path), path: shownPath(e.path), you: n("you"), running: n("run"), jobs: s.jobs.length };
+/** A repo's line in the switcher: needs you, running, jobs (the page's own counts, without building its snapshot). */
+function counts(e: RepoEntry) {
+  return { key: e.key, name: path.basename(e.path), path: shownPath(e.path), ...repoCounts(e.path) };
 }
 
 /**

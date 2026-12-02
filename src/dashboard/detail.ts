@@ -7,7 +7,19 @@ import { type Config, loadConfig, targetOf } from "../config.ts";
 import { testedLine, versionsLine } from "../engine/checked.ts";
 import { type Failure, failureOf } from "../engine/diagnose.ts";
 import { checkFindingKey, criteriaOf, qaDir, readQa } from "../engine/lanes.ts";
-import { type AgentRunRef, CATCH_UP_LIMIT, isActive, isCheck, type Job, type Lane, prOpen, STAGES, type Stage } from "../engine/machine.ts";
+import {
+  type AgentRunRef,
+  BY_YOU_STOPPED,
+  CATCH_UP_LIMIT,
+  isActive,
+  isCheck,
+  type Job,
+  type Lane,
+  pausedByYou,
+  prOpen,
+  STAGES,
+  type Stage,
+} from "../engine/machine.ts";
 import { deliveryOf, type Message, readMessages } from "../engine/messages.ts";
 import { readNotes } from "../engine/notes.ts";
 import { findJob, jobDirOf, listJobs } from "../engine/store.ts";
@@ -317,7 +329,8 @@ export async function detail(repo: string, ref: string): Promise<Detail> {
       });
     } else if (state === "paused") {
       last.st = "paused";
-      last.sum = j.pausedReason?.includes("stopped") ? "Stopped by you" : "Paused by you";
+      // The card's rule: "by you" only for a pause the person made; stopped only on the exact stop reason.
+      last.sum = pausedByYou(j) ? (j.pausedReason === BY_YOU_STOPPED ? "Stopped by you" : "Paused by you") : "Paused";
     } else if (state === "rejected") last.st = "skip";
     // ADR 0029 §3: a job waiting for its lane says why on the panel from the card's line (data.json `waiting`).
   }
