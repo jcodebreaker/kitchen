@@ -170,7 +170,7 @@ test("doctor: by default nothing of the app runs; --app tries prepare/start/heal
   fs.writeFileSync(sentinel, "my local data\n");
   const i = await doctorReport(root, cfg, { init: true });
   assert.deepEqual(
-    i.rows.filter((x) => !x.what.startsWith("requires") && x.what !== "browser" && x.what !== "lanes").map((x) => `${x.what} ${x.state}`),
+    i.rows.filter((x) => !x.what.startsWith("requires") && !["browser", "lanes", "kitchen"].includes(x.what)).map((x) => `${x.what} ${x.state}`),
     ["reset set", "start set", "health set", "stop set", "scenarios set", "whoami set"],
   );
   assert.equal(fs.readFileSync(sentinel, "utf8"), "my local data\n");
