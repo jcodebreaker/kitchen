@@ -1,4 +1,4 @@
-# kitchen-hooks-version: 2  (ADR 0030: kitchen run refreshes an older installed copy, never a newer one)
+# kitchen-hooks-version: 3  (ADR 0030: kitchen run refreshes an older installed copy, never a newer one)
 """Which Kitchen job a lane agent works on, for Kitchen's hooks (guard-worktree.py, activity.py).
 
 The orchestrator starts each lane agent with `kitchen job start`, which records the lane in the job's job.json
@@ -12,7 +12,7 @@ import json
 import os
 import re
 
-JOB = re.compile(r"/(?:\.worktrees|\.kitchen/jobs)/(\d{3,}-[a-z0-9-]{1,48})(?:/|\b)")
+JOB = re.compile(r"/(?:\.worktrees|\.kitchen/jobs)/(\d{3,}-[a-z0-9-]{1,48}(?:\.s[1-9])?)(?:/|\b)")
 
 
 def project_dir(payload):
@@ -40,7 +40,7 @@ def _mentions(payload):
 def lane_session():
     """The job a lane session `kitchen run` started works on (ADR 0030: KITCHEN_JOB in its environment), or None."""
     job_id = os.environ.get("KITCHEN_JOB") or ""
-    return job_id if re.match(r"^\d{3,}-[a-z0-9-]{1,48}$", job_id) else None
+    return job_id if re.match(r"^\d{3,}-[a-z0-9-]{1,48}(?:\.s[1-9])?$", job_id) else None
 
 
 def bound_job(payload, repo=None):

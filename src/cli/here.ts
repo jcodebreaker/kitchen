@@ -56,7 +56,7 @@ export function hereLine(cwd: string): string {
     return "Kitchen isn't set up here. Start with: kitchen init (or kitchen init --skill, then /kitchen set up Kitchen in Claude Code)";
   let jobs = 0;
   try {
-    jobs = listJobs(repo).length;
+    jobs = listJobs(repo).filter((j) => !j.stream).length;
   } catch {}
   const hooks = fs.existsSync(path.join(repo, ".claude", "hooks", "kitchen", "guard-secrets.py")) ? "installed" : "missing (kitchen init)";
   return `Kitchen is set up here · ${jobs} job${jobs === 1 ? "" : "s"} · guard hooks: ${hooks} · orchestrator: ${liveRun(repo) ? "running" : "stopped"}`;

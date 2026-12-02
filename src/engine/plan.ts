@@ -16,7 +16,10 @@
 //   targets never meet: their merges take different locks (ADR 0026 §5).
 // - Paused, waiting-for-you and finished jobs are listed, never started.
 // - ADR 0028: a check (intake → QA → done) is never sent to Build: one found there (moved by hand) waits for you.
-import { isCheck, isLane, type Job, type Lane, PR_OPEN_WORDS, prOpen } from "./machine.ts";
+// - ADR 0047: a job split into work streams waits in Build while they build; each stream is a job of its own in Build
+//   and takes room like any lane. A stream starts only while its job is in Build, and never shows under you: its
+//   job does.
+import { isCheck, isLane, type Job, type Lane, PR_OPEN_WORDS, prOpen, streamsBuilding } from "./machine.ts";
 
 export type Plan = {
   /** Lanes to start now, in order. `restart`: the job was left running by an orchestrator that is gone. */
@@ -50,7 +53,26 @@ export function planWave(
 ): Plan {
   const plan: Plan = { start: [], running: [], held: [], you: [], drained: false };
   const cands: { j: Job; restart?: boolean }[] = [];
+  const byId = new Map(jobs.map((j) => [j.id, j]));
   for (const j of jobs) {
+    // ADR 0047: a work stream builds only while its job waits for it in Build; its job speaks for it to the person.
+    const parent = j.stream ? byId.get(j.stream.parent) : undefined;
+    if (j.stream && !isLane(j.stage)) continue;
+    if (j.stream && !j.running && parent?.stage !== "build") {
+      plan.held.push({ id: j.id, lane: j.stage as Lane, why: `its job ${j.stream.parent} is ${parent?.stage ?? "gone"}` });
+      continue;
+    }
+    if (streamsBuilding(j) && !j.running) {
+      const kids = jobs.filter((k) => k.stream?.parent === j.id);
+      const done = kids.filter((k) => k.stage === "done").length;
+      const n = j.streams?.ids.length ?? kids.length;
+      plan.held.push({
+        id: j.id,
+        lane: "build",
+        why: done < n ? `its ${n} work streams are building (${done} of ${n} done)` : `Kitchen joins its ${n} work streams`,
+      });
+      continue;
+    }
     if (j.stage === "needs-info") plan.you.push({ id: j.id, stage: j.stage, why: j.pausedReason ?? "intake asked a question" });
     else if (j.stage === "needs-human") plan.you.push({ id: j.id, stage: j.stage, why: j.pausedReason ?? "it needs a person" });
     else if (prOpen(j)) plan.you.push({ id: j.id, stage: j.stage, why: `${PR_OPEN_WORDS} (PR #${j.pr?.number}${j.pr?.url ? ` ${j.pr.url}` : ""})` });
