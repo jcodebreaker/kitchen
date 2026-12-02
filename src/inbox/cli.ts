@@ -2,6 +2,7 @@
 // parses its flags and calls the same function the dashboard calls.
 import fs from "node:fs";
 import path from "node:path";
+import type { Flags } from "../cli/flags.ts";
 import {
   BUILTIN,
   configPath,
@@ -21,7 +22,9 @@ import { installSchedule, keep, parseEvery, removeSchedule } from "./schedule.ts
 import * as inbox from "./store.ts";
 
 type Out = (l: string) => void;
-export type Flags = { pos: string[]; flags: Set<string>; vals: Record<string, string[]> };
+
+export type { Flags };
+
 const one = (f: Flags, k: string) => f.vals[k]?.[0];
 const many = (f: Flags, k: string) => f.vals[k] ?? [];
 
