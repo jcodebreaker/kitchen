@@ -63,6 +63,11 @@ async function main(argv: string[]): Promise<number> {
     return f.pos[i];
   };
   const json = f.flags.has("--json");
+  /** A command called without its verb: its help, as --help prints it, as a usage error. */
+  const usage = () => {
+    console.error(`usage: ${COMMAND_HELP[name]}`);
+    return 2;
+  };
   /** ADR 0025 §2: a verb that gives the queue work wakes Kitchen (run/wake.ts) unless --no-run; its line says so. */
   const waking = async (verb: (o: (l: string) => void) => Promise<number> | number): Promise<number> => {
     const lines: string[] = [];
@@ -177,12 +182,14 @@ async function main(argv: string[]): Promise<number> {
     case "stop":
       return control.stop(repo, need(0, "<id>"), out);
     case "job":
+      if (!f.pos[0]) return usage();
       // ADR 0046: Sous-chef's verbs. A restarted lane needs a run to start it again: the verb wakes one.
       if (f.pos[0] === "restart") return waking((o) => control.restart(repo, need(1, "<id>"), o, { note: v("note") }));
       if (f.pos[0] === "overrule") return waking((o) => control.overrule(repo, need(1, "<id>"), v("finding"), v("person"), o));
       if (f.pos[0] === "hand-back") return control.handBack(repo, need(1, "<id>"), v("person"), out);
       return jobVerb(repo, f, json, out);
     case "qa":
+      if (!f.pos[0]) return usage();
       return qaVerb(repo, f, out);
     case "verify":
       return verifyVerb(repo, f, json, out);
