@@ -38,6 +38,7 @@ npm run bench -- --dry --repeat 2                   # the repeat and the median 
 4. Files the tickets with `kitchen ticket --no-run` (`--check` for the check).
 5. `kitchen run --max-usd n` until the queue drains: what is left waits on a person.
 6. Judges every ticket with its **oracle** (`oracles/<key>.mjs`) on the merged `staging`: for a code ticket, the app started from staging's tree on fresh seed data and driven over HTTP; for the others, the job's state. Oracles are never shown to Kitchen or its agents, and they don't trust Kitchen's own QA.
+   - **Ready-correct.** Kitchen rightly stops some work at Ready for a person to merge: high risk, or over `staging.max_lines` (most large tickets are). Staging doesn't have that work, so its oracle fails there. A ticket whose job ended at Ready (in the slices arm: every slice at Ready or merged, one at least at Ready) is judged again by the same oracle on its branch merged onto a scratch copy of staging (every Ready slice's branch, in order). The real staging never moves. A pass there is **ready-correct**: counted as a pass, and said apart (`readyOracle` and `readyNote` per ticket and `summary.readyCorrect` in the JSON; `2/3 (1 staging + 1 ready)` in the row and the console; `ready-ok` per ticket).
 7. Writes `results/<date>-<sha>-<preset>[-dry].json` and adds a row to `results/SUMMARY.md`.
 
 With `--repeat n` it does all of that n times, then writes the median (next section).
@@ -57,11 +58,11 @@ After n ≥ 2 runs the bench prints one line with the median and adds a row with
 
 | column | in a median row |
 |---|---|
-| oracle pass | the median, then the range over the valid runs: `9/10 (8–10)`. Halves happen with an even K (`9.5/10`) |
+| oracle pass | the median, then the range over the valid runs: `9/10 (8–10)`, ready-correct ones counted in, then their median: `9/10 (8–10) · 1 ready`. Halves happen with an even K (`9.5/10`) |
 | merged, needs you, rounds | the median |
 | wall | the median |
 | $ | the median, then the range: `$2.10 ($1.80–$2.60)` |
-| per ticket | for each ticket, how many valid runs passed its oracle: `renew 2/3` |
+| per ticket | for each ticket, how many valid runs passed its oracle (ready-correct included): `renew 2/3` |
 | file | the aggregate JSON; each run still has its own row above it |
 
 ## The tickets
@@ -91,7 +92,7 @@ ADR 0047 keeps work streams on by default only if they earn it: on cheap models,
 | `reports` | `api` server.js · `figures` lib/reports.js | members get 403 on all three; the summary's books, copies, members, on loan and overdue; the most borrowed first, ties by id, `limit` 1-20 (400 otherwise), 5 by default; each member's on loan, overdue and returned |
 | `fines` | `api` server.js · `fines` lib/fines.js | 25 cents a day late (ana owes 325 for Middlemarch), borrowing refused from 500 owed, payments by a librarian only (403), unknown member 404, 0 cents 400, more than owed 409, paid in full lets ben borrow |
 
-Run each arm with the same preset and `--repeat 5`, and compare the medians (wall, $, oracle pass); the JSON's per-ticket `buildSecs` says where the time went:
+Run each arm with the same preset and `--repeat 5`, and compare the medians (wall, $, oracle pass); the JSON's per-ticket `buildSecs` says where the time went. The pass rate the arms are compared on is the oracle passes on staging plus the ready-correct ones: a large ticket held at Ready for a person is Kitchen's rule working, not the arm failing.
 
 ```sh
 npm run bench -- --paid --large --repeat 5                 # streams
@@ -114,13 +115,13 @@ What the JSON adds for this (every run, not only the large tickets): each lane s
 | mode | `real` (model calls, paid) or `dry` (the stand-in, $0); `invalid (API)` or `invalid (tool)` for an invalid run (above); `median of K` for a `--repeat` median |
 | Kitchen | the commit measured (`git rev-parse --short HEAD`), `-dirty` when `src/`, `roles/`, `skills/` or `hooks/` had changes |
 | preset | the model preset |
-| oracle pass | tickets whose oracle passed, of those run: **the number that matters** |
+| oracle pass | tickets whose oracle passed, of those run: **the number that matters**. On staging, or ready-correct (held at Ready, correct on its branch): `2/3 (1 staging + 1 ready)` |
 | merged | jobs Kitchen merged into staging (7 of the 10 should be) |
 | needs you | jobs left waiting on a person: needs-info, needs-human, ready or paused (1 is right: `families`) |
 | rounds | Build rounds over every job (a catch-up after staging moved is not a round; the JSON counts those as `catchUps`). 7 is the floor: one per code ticket |
 | wall | the whole bench, set-up and oracles included (the JSON has `runSecs`, the queue alone) |
 | $ | spent, from the ledger: the sum of every lane session's `usd` |
-| per ticket | each ticket's oracle result |
+| per ticket | each ticket's oracle result: `ok`, `ready-ok` (ready-correct) or `FAIL` |
 
 The JSON also has, per ticket: the job id, its final stage (and what it waits for), merged or not, rounds, catch-ups, the lanes it ran, its cost, the oracle's note and the baseline result; and every lane session's lane, model, cost and wall-clock seconds (`lanes`), which `--estimate` reads from past real runs.
 
