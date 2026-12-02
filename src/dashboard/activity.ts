@@ -180,7 +180,7 @@ export class ActivityParser {
 }
 
 /** `dec` keeps a character split across two reads whole. */
-type Cached = { size: number; mtime: number; off: number; rest: string; dec: StringDecoder; p: ActivityParser };
+type Cached = { size: number; off: number; rest: string; dec: StringDecoder; p: ActivityParser };
 const cache = new Map<string, Cached>();
 
 /** The events in an agent's stream or transcript file, parsing only what was added since the last call. */
@@ -193,7 +193,7 @@ export function activityOf(file: string, roots: string[] = []): Ev[] {
   }
   let c = cache.get(file);
   if (!c || st.size < c.size) {
-    c = { size: 0, mtime: 0, off: 0, rest: "", dec: new StringDecoder("utf8"), p: new ActivityParser(roots) };
+    c = { size: 0, off: 0, rest: "", dec: new StringDecoder("utf8"), p: new ActivityParser(roots) };
     cache.set(file, c);
   }
   if (st.size > c.off) {
@@ -211,6 +211,5 @@ export function activityOf(file: string, roots: string[] = []): Ev[] {
     }
   }
   c.size = st.size;
-  c.mtime = st.mtimeMs;
   return c.p.events;
 }
