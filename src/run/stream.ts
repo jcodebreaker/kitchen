@@ -117,3 +117,15 @@ export function turnCost(line: string, total: number): { add: number; total: num
   if (usd === null) return null;
   return { add: Math.max(0, usd - total), total: Math.max(usd, total) };
 }
+
+/**
+ * Pure, ADR 0046: what a codex `turn.completed` adds to its thread's tokens (input and output; cached input is part of
+ * input), and the thread's total after it; null for any other line. Its `usage` is the thread's running total
+ * (exec's usage_from_last_total, and a resumed thread starts from the total its rollout kept), as claude's cost is.
+ */
+export function codexTurnTokens(line: string, total: number): { add: number; total: number } | null {
+  const u = codexUsage(line);
+  if (!u) return null;
+  const now = (u.input_tokens ?? 0) + (u.output_tokens ?? 0);
+  return { add: Math.max(0, now - total), total: Math.max(now, total) };
+}
