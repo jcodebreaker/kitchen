@@ -6,7 +6,7 @@ import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { type Job, WAITING } from "../engine/machine.ts";
-import { readMessages, SOUS_CHEF } from "../engine/messages.ts";
+import { readMessages } from "../engine/messages.ts";
 import { openAsk, readNotes } from "../engine/notes.ts";
 import { numOf } from "../engine/refine.ts";
 import { jobDirOf, listJobs, writeAtomic } from "../engine/store.ts";
@@ -80,12 +80,15 @@ export function desktopNotify(title: string, body: string): void {
 const titleOf = (repo: string) => `Kitchen · ${path.basename(repo)} needs you`;
 const bodyOf = (j: Pick<Job, "id" | "title">, text: string) => `${numOf(j.id)} · ${j.title}: ${text.split("\n")[0]}`;
 
-/** The job's open Sous-chef question, from its notes and the person's answers to Sous-chef. */
+/**
+ * The job's open Sous-chef question, from its notes and the job's thread: any message after it closes it (the person's
+ * answer to Sous-chef, their answer to the job, or the answer Sous-chef filed for them with kitchen feedback).
+ */
 export function askOf(jobDir: string) {
-  const answers = readMessages(jobDir)
-    .filter((m) => m.to === SOUS_CHEF)
-    .map((m) => m.at);
-  return openAsk(readNotes(jobDir), answers);
+  return openAsk(
+    readNotes(jobDir),
+    readMessages(jobDir).map((m) => m.at),
+  );
 }
 
 /** A new wait on the person: tell them now, and remember it for the reminder. Best effort: never fails its caller. */

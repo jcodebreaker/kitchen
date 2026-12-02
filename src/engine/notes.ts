@@ -55,8 +55,8 @@ export async function addNote(jobDir: string, n: { who: Note["who"]; what: strin
 }
 
 /**
- * Pure, ADR 0046: Sous-chef's question still waiting for the person: its last `ask` note, unless an answer to Sous-chef
- * (`answers`, when each was sent) or another note of Sous-chef's came after it. Null when none is open.
+ * Pure, ADR 0046: Sous-chef's question still waiting for the person: its last `ask` note, unless a message on the job's
+ * thread (`answers`: when each was sent) or another note of Sous-chef's came after it. Null when none is open.
  */
 export function openAsk(notes: Note[], answers: string[]): Note | null {
   const ask = [...notes].reverse().find((n) => n.ask && n.who === "sous-chef");

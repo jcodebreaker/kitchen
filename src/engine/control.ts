@@ -314,7 +314,8 @@ export async function feedback(repo: string, ref: string, text: string, out: Out
     out(`${job.id}  not sent: ${t.refused}`);
     return 1;
   }
-  const say = async (kind: MessageKind) => (t ? addMessage(dir, { kind, text: t.text, stage: job.stage }) : null);
+  // ADR 0046: filed from Sous-chef's session, it is Sous-chef's (the person's words it carries are in the text).
+  const say = async (kind: MessageKind) => (t ? addMessage(dir, { kind, text: t.text, stage: job.stage, who: bySousChef() ? "sous-chef" : "you" }) : null);
   if (job.stage === "needs-info") {
     if (!t) {
       out(`${job.id}  needs an answer: kitchen feedback ${job.id} "<your answer>"`);
