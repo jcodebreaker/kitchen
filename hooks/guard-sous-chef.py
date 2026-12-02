@@ -12,11 +12,18 @@ docs/adr/ (what a refine settles). Never a project's code.
 
 Kitchen's `kitchen sous-chef` host sets this hook through --settings; it isn't installed into repos. Its own errors
 never block a tool call. Python 3 standard library only.
+
+On Codex (`kitchen sous-chef --tool codex`) the same hook gets Codex's PreToolUse payload: shell commands as `Bash`
+with {"command": "<string>"}, file edits as `apply_patch` with the patch text as {"command": …}, whose file paths are
+checked like Edit's (a patch run through the shell too). `--argv <command> [args…]` checks one command line for the
+session's kitchen, git and gh shims and for the host; `--canary <file>` writes the file (Codex's SessionStart: the
+host's proof that Codex runs this session's hooks).
 """
 import importlib.util
 import json
 import os
 import re
+import shlex
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -146,6 +153,10 @@ def check_bash(command, cwd, protected, branch_of, guard):
     return None
 
 
+def writable_roots():
+    return [w for w in os.environ.get("KITCHEN_SOUS_CHEF_WRITABLE", "").split(os.pathsep) if w]
+
+
 def check_write(path, writable, repos):
     if not path:
         return None
@@ -165,6 +176,18 @@ def check_write(path, writable, repos):
             "(a message to the builder, a new ticket), or write a bug report under ~/.kitchen/bugs/." % path)
 
 
+PATCH_PATH = re.compile(r"^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+?)\s*$", re.M)
+
+
+def check_patch(patch, cwd, writable, repos):
+    """Codex's apply_patch: every file it adds, updates, deletes or moves to, checked as an Edit (relative to cwd)."""
+    for p in PATCH_PATH.findall(patch):
+        reason = check_write(os.path.join(cwd, os.path.expanduser(p)), writable, repos)
+        if reason:
+            return reason
+    return None
+
+
 def main():
     try:
         payload = json.loads(sys.stdin.read() or "{}")
@@ -176,9 +199,13 @@ def main():
             guard = _push_guard()
             cwd = payload.get("cwd") or os.getcwd()
             reason = check_bash(ti["command"], cwd, staging_names(repos), guard.current_branch, guard)
+            # Codex (its payload has a turn_id): a patch run through the shell is an edit too.
+            if not reason and "turn_id" in payload and "*** Begin Patch" in ti["command"]:
+                reason = check_patch(ti["command"], cwd, writable_roots(), repos)
+        elif tool == "apply_patch" and isinstance(ti.get("command"), str):
+            reason = check_patch(ti["command"], payload.get("cwd") or os.getcwd(), writable_roots(), repos)
         elif tool in ("Edit", "Write", "MultiEdit", "NotebookEdit"):
-            writable = [w for w in os.environ.get("KITCHEN_SOUS_CHEF_WRITABLE", "").split(os.pathsep) if w]
-            reason = check_write(ti.get("file_path") or ti.get("notebook_path"), writable, repos)
+            reason = check_write(ti.get("file_path") or ti.get("notebook_path"), writable_roots(), repos)
         if reason:
             print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
                                                      "permissionDecision": "deny",
@@ -187,5 +214,35 @@ def main():
         pass  # a broken guard must never block unrelated work
 
 
+def argv_main(args):
+    """`guard-sous-chef.py --argv <command> [args…]`: one command line, checked as the hook checks a Bash command, run
+    in the current folder. The shims on a Codex session's PATH (kitchen, git, gh) and the host, before it runs a verb
+    the session handed it, ask this. Refused: the reason on stdout, exit 1. Its own errors refuse nothing (exit 0)."""
+    try:
+        repos = [r for r in os.environ.get("KITCHEN_SOUS_CHEF_REPOS", "").split(os.pathsep) if r]
+        guard = _push_guard()
+        reason = check_bash(shlex.join(args), os.getcwd(), staging_names(repos), guard.current_branch, guard)
+    except Exception:
+        return 0
+    if reason:
+        print(reason)
+        return 1
+    return 0
+
+
+def canary(path):
+    try:
+        sys.stdin.read()
+        with open(path, "w") as fh:
+            fh.write(str(os.getpid()))
+    except Exception:
+        pass
+
+
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["--argv"]:
+        sys.exit(argv_main(sys.argv[2:]))
+    if sys.argv[1:2] == ["--canary"] and len(sys.argv) > 2:
+        canary(sys.argv[2])
+        sys.exit(0)
     main()
