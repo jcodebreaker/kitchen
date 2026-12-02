@@ -38,7 +38,7 @@ import {
 import { addMessage, checkText, deliveryOf, type Message, type MessageKind } from "./messages.ts";
 import { numOf } from "./refine.ts";
 import { realGh, refuseTarget } from "./staging.ts";
-import { createJob, findJob, intakeCheckoutOf, jobDirOf, shortTitle, updateJob, worktreeOf, writeAtomic } from "./store.ts";
+import { createJob, findJob, intakeCheckoutOf, jobDirOf, shortTitle, streamsOf, updateJob, worktreeOf, writeAtomic } from "./store.ts";
 
 export type Out = (line: string) => void;
 
@@ -83,6 +83,9 @@ export async function moveJob(
   });
   // ADR 0029 §5: every way out of a lane stops the job's app (done, rejected, needs-human, paused or stopped).
   if (LEFT_LANES.includes(to)) await (await import("../qa/app.ts")).appDown(repo, id).catch(() => {});
+  // ADR 0047: a job a stopped work stream sent to a person is back in Build: that stream builds again.
+  if ((from as Stage) === "needs-human" && to === "build" && j.streams?.phase === "build")
+    for (const k of streamsOf(repo, id).filter((x) => x.stage === "needs-human")) await moveJob(repo, k.id, "build", { who: o.who });
   return j;
 }
 const LEFT_LANES: readonly Stage[] = ["done", "rejected", "needs-human", "paused"];
@@ -180,19 +183,44 @@ function stateWords(j: Job): string {
   return j.stage;
 }
 
+/**
+ * ADR 0047: a job's work streams follow it when the person pauses, stops, resumes, removes or rejects it: the same verb
+ * on each stream `which` picks, its lines kept quiet. How many it reached, for the job's line.
+ */
+async function forStreams(
+  repo: string,
+  id: string,
+  which: (k: Job) => boolean,
+  verb: (repo: string, ref: string, out: Out) => Promise<number>,
+): Promise<string> {
+  let n = 0;
+  for (const k of streamsOf(repo, id).filter(which)) if ((await verb(repo, k.id, () => {}).catch(() => 1)) === 0) n++;
+  return n ? ` (and ${n === 1 ? "its work stream" : `its ${n} work streams`})` : "";
+}
+
+/**
+ * ADR 0047: a work stream is rejected or removed only with its job: alone, its job would wait for it forever (or go to
+ * you again each time you answer). The person acts on the job.
+ */
+function actOnJob(job: Job, verb: "reject" | "remove", out: Out): number {
+  out(`${job.id}  is a work stream of ${job.stream?.parent}: act on its job: kitchen ${verb} ${numOf(job.stream?.parent ?? "")}`);
+  return 1;
+}
+
 export async function pause(repo: string, ref: string, out: Out): Promise<number> {
   const job = findJob(repo, ref);
   if (!isActive(job.stage)) {
     out(job.stage === "paused" ? `${job.id}  is already ${stateWords(job)}; kitchen resume wakes it` : `${job.id}  is ${job.stage}: nothing running to pause`);
     return 1;
   }
+  const also = await forStreams(repo, job.id, (k) => isActive(k.stage), pause);
   if (job.running) {
     await writeControl(jobDirOf(repo, job.id), { pause: new Date().toISOString() });
-    out(`${job.id}  pausing after the current step (${job.stage})`);
+    out(`${job.id}  pausing after the current step (${job.stage})${also}`);
     return 0;
   }
   await moveJob(repo, job.id, "paused", { reason: BY_YOU, who: "person" });
-  out(`${job.id}  paused`);
+  out(`${job.id}  paused${also}`);
   return 0;
 }
 
@@ -215,7 +243,8 @@ export async function stop(repo: string, ref: string, out: Out): Promise<number>
   const was = job.running?.lane;
   await moveJob(repo, job.id, "paused", { reason: BY_YOU_STOPPED, who: "person" });
   await endLane(job, out);
-  out(`${job.id}  stopped${was ? ` (the ${was} agent's result will be dropped)` : ""}`);
+  const also = await forStreams(repo, job.id, (k) => isActive(k.stage), stop);
+  out(`${job.id}  stopped${was ? ` (the ${was} agent's result will be dropped)` : ""}${also}`);
   return 0;
 }
 
@@ -227,10 +256,12 @@ export async function resume(repo: string, ref: string, out: Out): Promise<numbe
     out(`${job.id}  resumed → qa`);
     return 0;
   }
+  // ADR 0047: its work streams the person paused or stopped with it wake with it.
+  const streamsToo = () => forStreams(repo, job.id, (k) => pausedByYou(k) || !!readControl(jobDirOf(repo, k.id)).pause, resume);
   if (job.stage !== "paused") {
     if (readControl(jobDirOf(repo, job.id)).pause) {
       await clearControl(repo, job.id);
-      out(`${job.id}  pause cancelled`);
+      out(`${job.id}  pause cancelled${await streamsToo()}`);
       return 0;
     }
     out(
@@ -240,7 +271,7 @@ export async function resume(repo: string, ref: string, out: Out): Promise<numbe
   }
   const to = job.pausedFrom ?? "intake";
   await moveJob(repo, job.id, to, { who: "person" });
-  out(`${job.id}  resumed → ${to}`);
+  out(`${job.id}  resumed → ${to}${await streamsToo()}`);
   return 0;
 }
 
@@ -321,6 +352,11 @@ export async function feedback(repo: string, ref: string, text: string, out: Out
   }
   if (job.stage === "needs-human") {
     const to = (o.to ?? job.escalatedFrom ?? "build") as Stage;
+    // ADR 0047: its work streams aren't joined yet: anywhere past Build would skip the join.
+    if (job.streams?.phase === "build" && to !== "build") {
+      out(`${job.id}  its work streams aren't joined yet: it goes back to build (leave --to out)`);
+      return 1;
+    }
     if (!STAGE_LIST.includes(to) || !["intake", "build", "qa", "review", "regress"].includes(to)) {
       out(`${job.id}  --to takes intake, build, qa, review or regress`);
       return 1;
@@ -408,8 +444,9 @@ export async function approve(repo: string, ref: string, out: Out): Promise<numb
  * worktree and trial merge go (the branch and the job folder stay). A merged job is only hidden: staging is never
  * touched.
  */
-export async function remove(repo: string, ref: string, out: Out): Promise<number> {
+export async function remove(repo: string, ref: string, out: Out, o: { withJob?: boolean } = {}): Promise<number> {
   const job = findJob(repo, ref);
+  if (job.stream && !o.withJob) return actOnJob(job, "remove", out);
   if (job.archived) {
     out(`${job.id}  is removed already (kitchen restore ${numOf(job.id)} shows it again)`);
     return 1;
@@ -428,8 +465,9 @@ export async function remove(repo: string, ref: string, out: Out): Promise<numbe
     j.running = null;
     j.archived = { at: now, by: "person" };
   };
-  const merged = job.stage === "done";
-  if (merged || job.stage === "rejected")
+  // ADR 0047: a work stream is done without being merged: its worktree goes like any unmerged job's.
+  const merged = job.stage === "done" && !job.stream;
+  if (job.stage === "done" || job.stage === "rejected")
     await updateJob(repo, job.id, (j) => {
       archive(j);
       return j;
@@ -450,8 +488,14 @@ export async function remove(repo: string, ref: string, out: Out): Promise<numbe
     if (job.drive) await git(repo, ["update-ref", "-d", `refs/kitchen/drive/${job.id}`], { allowFail: true });
   }
   const closed = merged ? "" : await closePr(repo, job.id, "removed");
+  const also = await forStreams(
+    repo,
+    job.id,
+    (k) => !k.archived,
+    (r, id, q) => remove(r, id, q, { withJob: true }),
+  );
   out(
-    `${job.id}  removed${lane ? ` (the ${lane} agent was stopped)` : ""}${merged ? ` from view (it stays merged into ${job.merged?.into ?? "staging"})` : job.stage === "rejected" ? "" : ", rejected"}${gone}${closed}; kitchen restore ${numOf(job.id)} shows it again`,
+    `${job.id}  removed${lane ? ` (the ${lane} agent was stopped)` : ""}${merged ? ` from view (it stays merged into ${job.merged?.into ?? "staging"})` : job.stage === "rejected" || job.stage === "done" ? "" : ", rejected"}${gone}${closed}${also}; kitchen restore ${numOf(job.id)} shows it again`,
   );
   return 0;
 }
@@ -469,17 +513,25 @@ export async function restore(repo: string, ref: string, out: Out): Promise<numb
   });
   appendLedger(repo, { job: job.id, stage: job.stage, round: job.round, event: "restore", key: `${job.id}/restore/${new Date().toISOString()}` });
   const pr = job.pr?.closedBy === "kitchen" ? `; its PR #${job.pr.number} stays closed (reopen it on GitHub to take it up again)` : "";
-  out(`${job.id}  back in view (${job.stage})${pr}`);
+  const also = await forStreams(repo, job.id, (k) => !!k.archived, restore);
+  out(`${job.id}  back in view (${job.stage})${pr}${also}`);
   return 0;
 }
 
-export async function reject(repo: string, ref: string, out: Out): Promise<number> {
+export async function reject(repo: string, ref: string, out: Out, o: { withJob?: boolean } = {}): Promise<number> {
   const job = findJob(repo, ref);
+  if (job.stream && !o.withJob) return actOnJob(job, "reject", out);
   if (job.stage === "rejected" || job.stage === "done") {
     out(`${job.id}  is ${job.stage}: nothing to reject`);
     return 1;
   }
   await moveJob(repo, job.id, "rejected", { reason: "rejected by you", who: "person" });
+  await forStreams(
+    repo,
+    job.id,
+    (k) => k.stage !== "done" && k.stage !== "rejected",
+    (r, id, q) => reject(r, id, q, { withJob: true }),
+  );
   // A check's checkout (its QA reads it) goes with it.
   if (isCheck(job)) await (await import("./jobs.ts")).dropCheckCheckout(repo, job.id).catch(() => {});
   out(`${job.id}  rejected${await closePr(repo, job.id, "rejected")}`);

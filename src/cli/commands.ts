@@ -39,7 +39,9 @@ export function statusLine(j: Job, jobDir: string): string {
           : into
             ? `→ ${j.target}`
             : "";
-  return `${j.id.padEnd(28)} ${j.title.slice(0, 34).padEnd(34)} ${stageLabel(j).padEnd(16)} round ${roundsUsed(j)}/${j.roundLimit}  moved ${ago(j.updatedAt)}${merged ? `  ${merged}` : ""}${report}`;
+  // ADR 0047: a split job says its streams.
+  const streams = j.streams ? `  ${j.streams.ids.length} work streams${j.streams.phase === "join" ? " (joining)" : ""}` : "";
+  return `${j.id.padEnd(28)} ${j.title.slice(0, 34).padEnd(34)} ${stageLabel(j).padEnd(16)} round ${roundsUsed(j)}/${j.roundLimit}  moved ${ago(j.updatedAt)}${streams}${merged ? `  ${merged}` : ""}${report}`;
 }
 
 /** The orchestrator in one line: `kitchen run`'s session, or the last `kitchen job next` of an in-session one. */
@@ -56,7 +58,8 @@ export function orchestratorLine(repo: string): string {
 
 export function status(repo: string, out: Out, opts: { json?: boolean; all?: boolean } = {}): number {
   // A job the person removed shows only with --all, marked (removed).
-  const jobs = scanJobs(repo).filter((e) => opts.all || !e.job?.archived);
+  // ADR 0047: a work stream shows on its job's line, never as a job of its own.
+  const jobs = scanJobs(repo).filter((e) => (opts.all || !e.job?.archived) && !e.job?.stream);
   if (opts.json) {
     out(
       JSON.stringify(
@@ -94,8 +97,10 @@ export function status(repo: string, out: Out, opts: { json?: boolean; all?: boo
 
 /** `kitchen report`: what the queue did, from the job folders and the ledger. */
 export function report(repo: string, out: Out, opts: { json?: boolean } = {}): number {
-  const jobs = scanJobs(repo).flatMap((e) => (e.job ? [e.job] : []));
-  const lines = readLedger(repo);
+  const jobs = scanJobs(repo).flatMap((e) => (e.job && !e.job.stream ? [e.job] : []));
+  // ADR 0047: the jobs' own lines: a work stream's moves (its escalation too) are its job's, counted once there.
+  const ids = new Set(jobs.map((j) => j.id));
+  const lines = readLedger(repo).filter((l) => ids.has(l.job));
   const by = (s: string) => jobs.filter((j) => j.stage === s).length;
   const ended = jobs.filter((j) => j.stage === "done" || j.stage === "ready");
   // ADR 0018: a catch-up (staging moved under the job) opens a round folder but is no round of work. The ledger marks them.

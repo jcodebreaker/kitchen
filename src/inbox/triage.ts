@@ -85,7 +85,7 @@ export function itemsSection(items: Item[]): string {
 
 function brief(repo: string, cfg: Config, o: { id: string | null; wt: string | null; onto: string | null; items: Item[] }): string {
   const props = listProposals(repo).filter((p) => p.state !== "removed");
-  const jobs = listJobs(repo);
+  const jobs = listJobs(repo).filter((j) => !j.stream);
   const all = listItems(repo);
   const role = fs.readFileSync(path.join(ROLES, "triage.md"), "utf8");
   const map = o.wt ? mapIn(repo, cfg, o.wt) : { name: null, readme: null, features: [] };

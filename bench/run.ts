@@ -10,6 +10,10 @@
 // median of the valid runs (bench/aggregate.ts): one run is noise. A run where a lane lost the API, or a lane session
 // ended before doing anything, is invalid: its row says so, it is left out of the median, and the bench exits 1.
 //
+// --large runs the large tickets (bench/large.ts, ADR 0047) instead of the ten, and --arm says how: as work streams
+// (streams, Kitchen's default), one builder each (one: build.streams off), or each part filed as its own ticket, side by
+// side (slices). Every result records each lane session's wall-clock time and, per ticket, its span and time in Build.
+//
 // --dry runs the same pipeline with a stand-in agent (bench/dry/agent.mjs as KITCHEN_CLAUDE_BIN): $0, no model. A real
 // run spends money: it needs --paid, which only the owner adds, once per run.
 import { type ChildProcess, execFileSync, spawn, spawnSync } from "node:child_process";
@@ -19,7 +23,9 @@ import os from "node:os";
 import path from "node:path";
 import { aggregate, aggregateRow, oracleCell, perTicketCell, type RunResult, usdCell, wall } from "./aggregate.ts";
 import { BENCH_LANES, estimate, knownCosts, type LaneCost, ledgerCosts, PRESETS, presetModel, renderEstimate } from "./estimate.ts";
+import { ARMS, type Arm, isLarge, LARGE, sliceIntake, sliceOrder, sliceText } from "./large.ts";
 import { FIXTURE, TICKETS, type Ticket } from "./tickets.ts";
+import { laneSecs, stageSecs, ticketSecs } from "./timing.ts";
 
 const BENCH = import.meta.dirname;
 const ROOT = path.dirname(BENCH);
@@ -38,6 +44,8 @@ type Args = {
   timeoutMin: number;
   keep: boolean;
   repeat: number;
+  /** ADR 0047: how the large tickets run (bench/large.ts): as work streams, one builder each, or as slices. */
+  arm: Arm;
 };
 
 function parseArgs(argv: string[]): Args {
@@ -48,20 +56,38 @@ function parseArgs(argv: string[]): Args {
     if (v === undefined || v.startsWith("--")) throw new Error(`${name} needs a value`);
     return v;
   };
-  const known = ["--tickets", "--models", "--dry", "--estimate", "--paid", "--max-usd", "--out", "--ledger", "--timeout-min", "--keep", "--repeat"];
+  const known = [
+    "--tickets",
+    "--models",
+    "--dry",
+    "--estimate",
+    "--paid",
+    "--max-usd",
+    "--out",
+    "--ledger",
+    "--timeout-min",
+    "--keep",
+    "--repeat",
+    "--large",
+    "--arm",
+  ];
   const odd = argv.filter(
     (a, i) =>
       a.startsWith("--") &&
       !known.includes(a) &&
-      !(i > 0 && ["--tickets", "--models", "--max-usd", "--out", "--ledger", "--timeout-min", "--repeat"].includes(argv[i - 1])),
+      !(i > 0 && ["--tickets", "--models", "--max-usd", "--out", "--ledger", "--timeout-min", "--repeat", "--arm"].includes(argv[i - 1])),
   );
   if (odd.length) throw new Error(`unknown ${odd.join(", ")} (it takes ${known.join(", ")})`);
   const keys = val("--tickets")
     ?.split(",")
     .map((s) => s.trim())
     .filter(Boolean);
-  const unknown = keys?.filter((k) => !TICKETS.some((t) => t.key === k)) ?? [];
-  if (unknown.length) throw new Error(`no ticket ${unknown.join(", ")}: the tickets are ${TICKETS.map((t) => t.key).join(", ")}`);
+  // ADR 0047: --tickets may mix the large tickets with the ten (a full queue).
+  const all: Ticket[] = [...TICKETS, ...LARGE];
+  const unknown = keys?.filter((k) => !all.some((t) => t.key === k)) ?? [];
+  if (unknown.length) throw new Error(`no ticket ${unknown.join(", ")}: the tickets are ${all.map((t) => t.key).join(", ")}`);
+  const arm = (val("--arm") ?? "streams") as Arm;
+  if (!ARMS.includes(arm)) throw new Error(`--arm is one of ${ARMS.join(", ")}`);
   const preset = val("--models") ?? "cheap";
   if (!(preset in PRESETS)) throw new Error(`--models is one of ${Object.keys(PRESETS).join(", ")}`);
   const maxUsd = Number(val("--max-usd") ?? 10);
@@ -70,7 +96,7 @@ function parseArgs(argv: string[]): Args {
   if (!(Number.isInteger(repeat) && repeat >= 1)) throw new Error("--repeat is a whole number of runs, 1 or more");
   const dry = argv.includes("--dry");
   return {
-    tickets: keys ? TICKETS.filter((t) => keys.includes(t.key)) : TICKETS,
+    tickets: keys ? all.filter((t) => keys.includes(t.key)) : argv.includes("--large") ? LARGE : TICKETS,
     preset,
     dry,
     estimate: argv.includes("--estimate"),
@@ -81,8 +107,12 @@ function parseArgs(argv: string[]): Args {
     timeoutMin: Number(val("--timeout-min") ?? (dry ? 10 : 120)),
     keep: argv.includes("--keep"),
     repeat,
+    arm,
   };
 }
+
+/** ADR 0047: a run's name and its preset cell say the arm when it isn't Kitchen's default (streams). */
+const armTag = (a: Pick<Args, "arm">) => (a.arm === "streams" ? "" : `-${a.arm}`);
 
 const log = (l: string) => console.log(l);
 const git = (cwd: string, ...a: string[]) =>
@@ -196,8 +226,9 @@ type Job = {
   waits?: { for: string };
   check?: { result?: string; findings?: number };
   agentRuns?: { stage: string; round: number }[];
+  streams?: { ids: string[] };
 };
-type Ledger = { event?: string; job?: string; key?: string; result?: string; usd?: number; detail?: { catchUp?: boolean } }[];
+type Ledger = { t?: string; event?: string; job?: string; stage?: string; key?: string; result?: string; usd?: number; detail?: { catchUp?: boolean } }[];
 
 const NEEDS_YOU = ["needs-info", "needs-human", "ready", "paused"];
 
@@ -251,16 +282,16 @@ function writeMedian(a: Args, sha: string, runs: { result: RunResult; file: stri
     log("no valid run, so no median: nothing here says anything about Kitchen");
     return 1;
   }
-  const name = `${date}-${sha}-${a.preset}${a.dry ? "-dry" : ""}-x${a.repeat}`;
+  const name = `${date}-${sha}-${a.preset}${armTag(a)}${a.dry ? "-dry" : ""}-x${a.repeat}`;
   let file = path.join(RESULTS, `${name}.json`);
   for (let n = 2; fs.existsSync(file); n++) file = path.join(RESULTS, `${name}-${n}.json`);
   const runFiles = runs.map((r) => ({ file: r.file, invalid: r.result.summary.invalid ?? null }));
   fs.writeFileSync(
     file,
-    `${JSON.stringify({ date, mode: a.dry ? "dry" : "real", kitchen: sha, preset: a.preset, maxUsd: a.maxUsd, repeat: a.repeat, aggregate: g, runs: runFiles }, null, 2)}\n`,
+    `${JSON.stringify({ date, mode: a.dry ? "dry" : "real", kitchen: sha, preset: a.preset, arm: a.arm, maxUsd: a.maxUsd, repeat: a.repeat, aggregate: g, runs: runFiles }, null, 2)}\n`,
   );
   const summary = path.join(RESULTS, "SUMMARY.md");
-  const row = aggregateRow(g, { date, dry: a.dry, kitchen: sha, preset: a.preset, file: path.basename(file) });
+  const row = aggregateRow(g, { date, dry: a.dry, kitchen: sha, preset: `${a.preset}${armTag(a)}`, file: path.basename(file) });
   fs.appendFileSync(summary, `${row}\n`);
   const short = valid < COMPARE_MIN ? ` · ${valid} of ${a.repeat} valid: not enough to compare on (that takes ${COMPARE_MIN} valid runs)` : "";
   log(`median of ${valid}: oracle pass ${oracleCell(g)} · ${usdCell(g)} · wall ${wall(g.wallSecs)} · ${perTicketCell(g)}${short}`);
@@ -291,12 +322,12 @@ async function benchOnce(a: Args, sha: string): Promise<{ result: RunResult & { 
   const t0 = Date.now();
   const base = a.out ? path.resolve(a.out) : os.tmpdir();
   fs.mkdirSync(base, { recursive: true });
-  const run = fs.realpathSync(fs.mkdtempSync(path.join(base, `kitchen-bench-${a.preset}${a.dry ? "-dry" : ""}-`)));
+  const run = fs.realpathSync(fs.mkdtempSync(path.join(base, `kitchen-bench-${a.preset}${armTag(a)}${a.dry ? "-dry" : ""}-`)));
   if (!path.relative(ROOT, run).startsWith("..")) throw new Error(`the bench repo must be outside Kitchen's own repo (${run})`);
   const repo = path.join(run, "app");
   const logFile = path.join(run, "bench.log");
   log(
-    `bench: ${a.dry ? "DRY (stand-in agent, $0)" : `REAL (preset ${a.preset}, --max-usd ${a.maxUsd})`} · Kitchen ${sha} · ${a.tickets.length} tickets · ${run}`,
+    `bench: ${a.dry ? "DRY (stand-in agent, $0)" : `REAL (preset ${a.preset}, --max-usd ${a.maxUsd})`} · Kitchen ${sha} · ${a.tickets.length} tickets${a.tickets.some(isLarge) ? ` · arm ${a.arm}` : ""} · ${run}`,
   );
 
   // 1. The fixture, its planted bugs, one commit; Kitchen set up and committed; staging on that commit.
@@ -319,6 +350,8 @@ async function benchOnce(a: Args, sha: string): Promise<{ result: RunResult & { 
   kitchen(repo, env, ["init", "--yes"], logFile);
   const preset = PRESETS[a.preset];
   if (preset) for (const [lane, model] of Object.entries(preset)) kitchen(repo, env, ["models", "set", lane, model], logFile);
+  // ADR 0047: the one-builder and slices arms run with work streams off.
+  if (a.arm !== "streams") fs.appendFileSync(path.join(repo, "kitchen.yaml"), "\nbuild:\n  streams: off\n");
   git(repo, "add", "-A");
   git(repo, "commit", "-qm", "Set up Kitchen");
   git(repo, "branch", "-f", "staging");
@@ -342,15 +375,34 @@ async function benchOnce(a: Args, sha: string): Promise<{ result: RunResult & { 
   );
 
   // 3. The tickets, filed only.
+  // ADR 0047: in the slices arm a large ticket is filed as its parts, each a ticket of its own (`slices`).
   const ids: Record<string, string> = {};
-  for (const t of a.tickets) {
-    const r = kitchen(repo, env, ["ticket", "--no-run", ...(t.check ? ["--check"] : []), t.text], logFile);
+  const slices: Record<string, string[]> = {};
+  const dry: Record<string, { key: string; intake: string }> = {};
+  const fileTicket = (text: string, check?: boolean) => {
+    const r = kitchen(repo, env, ["ticket", "--no-run", ...(check ? ["--check"] : []), text], logFile);
     const id = /^(?:ticket|check) (\S+)/m.exec(r.out)?.[1];
-    if (!id) throw new Error(`${t.key}: no job id in: ${r.out.trim()}`);
-    ids[t.key] = id;
+    if (!id) throw new Error(`no job id in: ${r.out.trim()}`);
+    return id;
+  };
+  for (const t of a.tickets) {
+    if (isLarge(t) && a.arm === "slices") {
+      // Each slice after the one before it (AFTER:), so its criteria can be reached: the honest way to slice today.
+      slices[t.key] = [];
+      for (const n of sliceOrder(t)) {
+        const after = slices[t.key].at(-1)?.split("-")[0];
+        const id = fileTicket(sliceText(t, n, after));
+        dry[id] = { key: `${t.key}#${n}`, intake: sliceIntake(t, n, after) };
+        slices[t.key].push(id);
+      }
+      ids[t.key] = slices[t.key][0];
+      continue;
+    }
+    ids[t.key] = fileTicket(t.text, t.check);
+    dry[ids[t.key]] = { key: t.key, intake: t.dryIntake };
   }
-  fs.writeFileSync(dryMap, JSON.stringify(Object.fromEntries(a.tickets.map((t) => [ids[t.key], { key: t.key, intake: t.dryIntake }])), null, 2));
-  log(`  filed: ${a.tickets.map((t) => `${t.key} ${ids[t.key].split("-")[0]}`).join(", ")}`);
+  fs.writeFileSync(dryMap, JSON.stringify(dry, null, 2));
+  log(`  filed: ${a.tickets.map((t) => `${t.key} ${(slices[t.key] ?? [ids[t.key]]).map((x) => x.split("-")[0]).join("+")}`).join(", ")}`);
 
   // 4. The queue, headless, until it drains (or the timeout stops it).
   const tRun = Date.now();
@@ -397,25 +449,44 @@ async function benchOnce(a: Args, sha: string): Promise<{ result: RunResult & { 
       }
     });
   const lanes: LaneCost[] = ledgerCosts(ledgerText);
+  const readJob = (id: string): Job | null => {
+    const f = path.join(repo, ".kitchen", "jobs", id, "job.json");
+    return fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, "utf8")) : null;
+  };
   const perTicket = a.tickets.map((t) => {
-    const j: Job | null = fs.existsSync(jobFile(t.key)) ? JSON.parse(fs.readFileSync(jobFile(t.key), "utf8")) : null;
-    const moves = ledger.filter((l) => l.event === "move" && l.job === ids[t.key]);
-    const usd = ledger.filter((l) => l.event === "session" && l.job === ids[t.key] && typeof l.usd === "number").reduce((s, l) => s + (l.usd ?? 0), 0);
+    // ADR 0047: a ticket's jobs: its job (or every slice's), and their work streams.
+    const top = slices[t.key] ?? [ids[t.key]];
+    const tops = top.map(readJob);
+    const kids = tops.flatMap((j) => j?.streams?.ids ?? []);
+    const family = new Set([...top, ...kids]);
+    const j = tops[0];
+    const moves = ledger.filter((l) => l.event === "move" && l.job && top.includes(l.job));
+    const usd = ledger.filter((l) => l.event === "session" && l.job && family.has(l.job) && typeof l.usd === "number").reduce((s, l) => s + (l.usd ?? 0), 0);
+    const stage = tops.every((x) => x?.stage === "done") ? "done" : (tops.find((x) => x?.stage !== "done")?.stage ?? "missing");
     return {
       key: t.key,
       kind: t.kind,
       job: ids[t.key],
+      ...(slices[t.key] ? { slices: slices[t.key] } : {}),
       expect: t.expect,
       oracle: oracles[t.key].pass ? "PASS" : "FAIL",
       note: oracles[t.key].note,
       baseline: t.app ? (baseline[t.key].pass ? "PASS (vacuous)" : "FAIL") : "n/a",
-      stage: j?.stage ?? "missing",
-      waits: j?.waits?.for,
-      merged: !!j?.merged,
+      stage,
+      waits: tops.find((x) => x?.waits)?.waits?.for,
+      merged: tops.every((x) => !!x?.merged),
       rounds: moves.filter((m) => m.result === "build" && !m.detail?.catchUp).length,
       catchUps: moves.filter((m) => m.detail?.catchUp).length,
-      lanes: [...new Set((j?.agentRuns ?? []).map((r) => r.stage))],
+      lanes: [...new Set(tops.flatMap((x) => (x?.agentRuns ?? []).map((r) => r.stage)))],
       usd: Number(usd.toFixed(4)),
+      // ADR 0047 §7: where its time went. `streams`: the work streams intake split it into; `joinLanes`: builders on the
+      // job branch in its first round (a join lane each); `secs`: filed to its last move; `buildSecs`: wall-clock in
+      // Build (streams and slices side by side count once); `laneSecs`: each lane's sessions summed.
+      streams: kids.length,
+      joinLanes: kids.length ? (j?.agentRuns ?? []).filter((r) => r.stage === "build" && r.round === 1).length : 0,
+      secs: ticketSecs(ledger, family),
+      buildSecs: stageSecs(ledger, family, "build"),
+      laneSecs: laneSecs(lanes, family),
     };
   });
   const spent = lanes.reduce((s, l) => s + l.usd, 0);
@@ -425,6 +496,7 @@ async function benchOnce(a: Args, sha: string): Promise<{ result: RunResult & { 
     mode: a.dry ? "dry" : "real",
     kitchen: sha,
     preset: a.preset,
+    arm: a.arm,
     models: Object.fromEntries(BENCH_LANES.map((l) => [l, presetModel(a.preset, l)])),
     fixture: FIXTURE,
     maxUsd: a.maxUsd,
@@ -450,18 +522,18 @@ async function benchOnce(a: Args, sha: string): Promise<{ result: RunResult & { 
 
   // 6. The results: one JSON per run, one row per run in SUMMARY.md.
   fs.mkdirSync(RESULTS, { recursive: true });
-  const name = `${date}-${sha}-${a.preset}${a.dry ? "-dry" : ""}`;
+  const name = `${date}-${sha}-${a.preset}${armTag(a)}${a.dry ? "-dry" : ""}`;
   let file = path.join(RESULTS, `${name}.json`);
   for (let n = 2; fs.existsSync(file); n++) file = path.join(RESULTS, `${name}-${n}.json`);
   fs.writeFileSync(file, `${JSON.stringify(result, null, 2)}\n`);
-  const row = summaryRow(result, path.basename(file));
+  const row = summaryRow({ ...result, preset: `${a.preset}${armTag(a)}` }, path.basename(file));
   const summary = path.join(RESULTS, "SUMMARY.md");
   if (!fs.existsSync(summary)) fs.writeFileSync(summary, SUMMARY_HEAD);
   fs.appendFileSync(summary, `${row}\n`);
   log("");
   for (const p of perTicket)
     log(
-      `  ${p.oracle === "PASS" ? "pass" : "FAIL"}  ${p.key.padEnd(16)} ${p.stage}${p.waits ? `(${p.waits})` : ""}${p.merged ? " merged" : ""} · rounds ${p.rounds}${p.catchUps ? ` · catch-ups ${p.catchUps}` : ""}${p.note ? ` · ${p.note}` : ""}`,
+      `  ${p.oracle === "PASS" ? "pass" : "FAIL"}  ${p.key.padEnd(16)} ${p.stage}${p.waits ? `(${p.waits})` : ""}${p.merged ? " merged" : ""} · rounds ${p.rounds}${p.catchUps ? ` · catch-ups ${p.catchUps}` : ""}${p.streams ? ` · ${p.streams} streams, ${p.joinLanes} join lane${p.joinLanes === 1 ? "" : "s"}` : ""}${p.buildSecs !== null ? ` · build ${wall(p.buildSecs)}` : ""}${p.note ? ` · ${p.note}` : ""}`,
     );
   log("");
   log(SUMMARY_HEAD.trim().split("\n").slice(-2).join("\n"));

@@ -1,0 +1,272 @@
+{
+  "date": "2026-12-02",
+  "mode": "dry",
+  "kitchen": "755831f",
+  "preset": "cheap",
+  "arm": "one",
+  "models": {
+    "intake": "haiku",
+    "build": "sonnet",
+    "qa": "haiku",
+    "review": "haiku",
+    "regress": "haiku"
+  },
+  "fixture": "e-library",
+  "maxUsd": 10,
+  "summary": {
+    "tickets": 3,
+    "oraclePass": 3,
+    "merged": 3,
+    "needsYou": 0,
+    "rounds": 3,
+    "catchUps": 3,
+    "wallSecs": 10,
+    "runSecs": 7,
+    "usd": 0,
+    "runExit": 0,
+    "timedOut": false,
+    "vacuousOracles": []
+  },
+  "tickets": [
+    {
+      "key": "reservations",
+      "kind": "feature",
+      "job": "001-members-can-reserve-a-book-when-no-copy",
+      "expect": "merged (as work streams, one builder, or every slice, by arm)",
+      "oracle": "PASS",
+      "note": "",
+      "baseline": "FAIL",
+      "stage": "done",
+      "merged": true,
+      "rounds": 1,
+      "catchUps": 0,
+      "lanes": [
+        "intake",
+        "build",
+        "qa",
+        "review"
+      ],
+      "usd": 0,
+      "streams": 0,
+      "joinLanes": 0,
+      "secs": 3,
+      "buildSecs": 1,
+      "laneSecs": {
+        "intake": 0,
+        "build": 0,
+        "qa": 0,
+        "review": 1
+      }
+    },
+    {
+      "key": "reports",
+      "kind": "feature",
+      "job": "002-librarians-need-reports",
+      "expect": "merged (as work streams, one builder, or every slice, by arm)",
+      "oracle": "PASS",
+      "note": "",
+      "baseline": "FAIL",
+      "stage": "done",
+      "merged": true,
+      "rounds": 1,
+      "catchUps": 1,
+      "lanes": [
+        "intake",
+        "build",
+        "qa",
+        "review"
+      ],
+      "usd": 0,
+      "streams": 0,
+      "joinLanes": 0,
+      "secs": 4,
+      "buildSecs": 1,
+      "laneSecs": {
+        "intake": 0,
+        "build": 0,
+        "qa": 0,
+        "review": 2
+      }
+    },
+    {
+      "key": "fines",
+      "kind": "feature",
+      "job": "003-late-returns-cost-25-cents-a-day",
+      "expect": "merged (as work streams, one builder, or every slice, by arm)",
+      "oracle": "PASS",
+      "note": "",
+      "baseline": "FAIL",
+      "stage": "done",
+      "merged": true,
+      "rounds": 1,
+      "catchUps": 2,
+      "lanes": [
+        "intake",
+        "build",
+        "qa",
+        "review"
+      ],
+      "usd": 0,
+      "streams": 0,
+      "joinLanes": 0,
+      "secs": 6,
+      "buildSecs": 2,
+      "laneSecs": {
+        "intake": 0,
+        "build": 1,
+        "qa": 0,
+        "review": 1
+      }
+    }
+  ],
+  "lanes": [
+    {
+      "lane": "intake",
+      "model": "haiku",
+      "usd": 0,
+      "secs": 0,
+      "job": "001-members-can-reserve-a-book-when-no-copy"
+    },
+    {
+      "lane": "intake",
+      "model": "haiku",
+      "usd": 0,
+      "secs": 0,
+      "job": "002-librarians-need-reports"
+    },
+    {
+      "lane": "intake",
+      "model": "haiku",
+      "usd": 0,
+      "secs": 0,
+      "job": "003-late-returns-cost-25-cents-a-day"
+    },
+    {
+      "lane": "build",
+      "model": "sonnet",
+      "usd": 0,
+      "secs": 0,
+      "job": "001-members-can-reserve-a-book-when-no-copy"
+    },
+    {
+      "lane": "build",
+      "model": "sonnet",
+      "usd": 0,
+      "secs": 0,
+      "job": "002-librarians-need-reports"
+    },
+    {
+      "lane": "build",
+      "model": "sonnet",
+      "usd": 0,
+      "secs": 1,
+      "job": "003-late-returns-cost-25-cents-a-day"
+    },
+    {
+      "lane": "qa",
+      "model": "haiku",
+      "usd": 0,
+      "secs": 0,
+      "job": "001-members-can-reserve-a-book-when-no-copy"
+    },
+    {
+      "lane": "qa",
+      "model": "haiku",
+      "usd": 0,
+      "secs": 0,
+      "job": "002-librarians-need-reports"
+    },
+    {
+      "lane": "qa",
+      "model": "haiku",
+      "usd": 0,
+      "secs": 0,
+      "job": "003-late-returns-cost-25-cents-a-day"
+    },
+    {
+      "lane": "review",
+      "model": "haiku",
+      "usd": 0,
+      "secs": 1,
+      "job": "001-members-can-reserve-a-book-when-no-copy"
+    },
+    {
+      "lane": "review",
+      "model": "haiku",
+      "usd": 0,
+      "secs": 1,
+      "job": "002-librarians-need-reports"
+    },
+    {
+      "lane": "review",
+      "model": "haiku",
+      "usd": 0,
+      "secs": 0,
+      "job": "003-late-returns-cost-25-cents-a-day"
+    },
+    {
+      "lane": "build",
+      "model": "sonnet",
+      "usd": 0,
+      "secs": 0,
+      "job": "002-librarians-need-reports"
+    },
+    {
+      "lane": "build",
+      "model": "sonnet",
+      "usd": 0,
+      "secs": 0,
+      "job": "003-late-returns-cost-25-cents-a-day"
+    },
+    {
+      "lane": "qa",
+      "model": "haiku",
+      "usd": 0,
+      "secs": 0,
+      "job": "002-librarians-need-reports"
+    },
+    {
+      "lane": "review",
+      "model": "haiku",
+      "usd": 0,
+      "secs": 1,
+      "job": "002-librarians-need-reports"
+    },
+    {
+      "lane": "qa",
+      "model": "haiku",
+      "usd": 0,
+      "secs": 0,
+      "job": "003-late-returns-cost-25-cents-a-day"
+    },
+    {
+      "lane": "review",
+      "model": "haiku",
+      "usd": 0,
+      "secs": 0,
+      "job": "003-late-returns-cost-25-cents-a-day"
+    },
+    {
+      "lane": "build",
+      "model": "sonnet",
+      "usd": 0,
+      "secs": 0,
+      "job": "003-late-returns-cost-25-cents-a-day"
+    },
+    {
+      "lane": "qa",
+      "model": "haiku",
+      "usd": 0,
+      "secs": 0,
+      "job": "003-late-returns-cost-25-cents-a-day"
+    },
+    {
+      "lane": "review",
+      "model": "haiku",
+      "usd": 0,
+      "secs": 1,
+      "job": "003-late-returns-cost-25-cents-a-day"
+    }
+  ],
+  "run": "kitchen-bench-cheap-one-dry-4Ip1cq"
+}
